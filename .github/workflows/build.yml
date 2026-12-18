@@ -1,0 +1,80 @@
+name: Build RuStore APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Download and unpack game.5.zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p app
+          gh release download v1.0.2 --repo "${{ github.repository }}" --pattern "game.5.zip" --dir .
+          unzip -q game.5.zip -d app
+
+      - name: Inject Yandex Rewarded ID (R-M-20695026-1)
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            function walk(dir) {
+              for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) walk(full);
+                else if (entry.name.endsWith(".js") || entry.name.endsWith(".html")) {
+                  let text = fs.readFileSync(full, "utf8");
+                  if (text.includes("5224354917")) {
+                    text = text.replaceAll("ca-app-pub-3940256099942544/5224354917", "R-M-20695026-1");
+                    fs.writeFileSync(full, text, "utf8");
+                  }
+                }
+              }
+            }
+            walk("app");
+            const configPath = path.join("app", "config.xml");
+            if (fs.existsSync(configPath)) {
+              let cfg = fs.readFileSync(configPath, "utf8");
+              cfg = cfg.replace(/android-versionCode="\d+"/, "android-versionCode=\"10002\"");
+              fs.writeFileSync(configPath, cfg, "utf8");
+            }
+          '
+
+      - name: Prepare signing key
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release download v1.0.2 --repo "${{ github.repository }}" --pattern "release.jks" --dir . 2>/dev/null; then
+            keytool -genkey -v -keystore release.jks -alias rustore -keyalg RSA -keysize 2048 -validity 10000 -storepass solarprobe123 -keypass solarprobe123 -dname "CN=SeyidovGames,O=SeyidovGames,C=RU"
+            gh release upload v1.0.2 release.jks --repo "${{ github.repository }}" --clobber
+          fi
+
+      - name: Build and sign APK
+        working-directory: app
+        run: |
+          npm install -g cordova
+          cordova plugin add cordova-plugin-yandex-ads || true
+          cordova platform add android
+          cordova build android --release -- --packageType=apk --keystore="../release.jks" --storePassword=solarprobe123 --alias=rustore --password=solarprobe123
+          cp platforms/android/app/build/outputs/apk/release/app-release.apk ../app-release-signed.apk
+
+      - name: Upload signed APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: solar-probe-1.0.2-signed-apk
+          path: app-release-signed.apk
