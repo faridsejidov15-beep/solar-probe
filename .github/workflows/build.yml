@@ -33,9 +33,6 @@ jobs:
           python3 - <<'PY'
           import pathlib
 
-          js_path = pathlib.Path("app/www/code0.js")
-          text = js_path.read_text(encoding="utf-8")
-
           patch_js = r"""
           ;(function () {
             if (window.__pkFrameGuard) return;
@@ -68,10 +65,16 @@ jobs:
               }
               [data-pk-box="1"] {
                 background: transparent !important;
+                background-color: transparent !important;
+                background-image: none !important;
                 border: none !important;
+                outline: none !important;
                 padding: 0 !important;
               }
-              [data-pk-hide="1"] { display: none !important; }
+              [data-pk-hide="1"] {
+                display: none !important;
+                visibility: hidden !important;
+              }
               [data-pk-btn="1"] {
                 width: 84px !important;
                 height: 84px !important;
@@ -93,36 +96,63 @@ jobs:
                 user-select: none !important;
               }
             `;
-            document.head.appendChild(style);
+            (document.head || document.documentElement).appendChild(style);
 
-            function findBtn() {
-              if (!document.body) return null;
+            function findByText(needles) {
+              if (!document.body) return [];
+              const out = [];
               const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
               let n;
               while ((n = w.nextNode())) {
                 const t = (n.nodeValue || '').trim().toUpperCase();
-                if (t === 'ТЯГА' || t === 'THRUST') {
-                  let el = n.parentElement;
-                  while (el && el !== document.body) {
-                    const r = el.getBoundingClientRect();
-                    if (r.width >= 48 && r.height >= 48 && r.width <= 150 && r.height <= 150) return el;
-                    el = el.parentElement;
+                if (!t) continue;
+                for (let i = 0; i < needles.length; i++) {
+                  if (t === needles[i] || t.includes(needles[i])) {
+                    if (n.parentElement) out.push(n.parentElement);
+                    break;
                   }
-                  return n.parentElement;
                 }
               }
-              return null;
+              return out;
             }
 
-            function init() {
-              const btn = findBtn();
+            function cleanHud() {
+              const btnHits = findByText(['ТЯГА', 'THRUST']);
+              let btn = null;
+              for (let i = 0; i < btnHits.length; i++) {
+                let el = btnHits[i];
+                while (el && el !== document.body) {
+                  const r = el.getBoundingClientRect();
+                  if (r.width >= 48 && r.height >= 48 && r.width <= 150 && r.height <= 150) {
+                    btn = el;
+                    break;
+                  }
+                  el = el.parentElement;
+                }
+                if (btn) break;
+              }
+
+              const statusHits = findByText(['ION-CORE', 'PRESS OK']);
+              for (let i = 0; i < statusHits.length; i++) {
+                let el = statusHits[i];
+                while (el && el !== document.body && el.parentElement && el.parentElement !== document.body) {
+                  if (btn && el.parentElement.contains(btn)) {
+                    if (!btn.contains(el) && !el.contains(btn)) {
+                      el.setAttribute('data-pk-hide', '1');
+                    }
+                    break;
+                  }
+                  el = el.parentElement;
+                }
+              }
+
               if (!btn) return false;
               btn.setAttribute('data-pk-btn', '1');
 
               let p = btn.parentElement;
-              for (let i = 0; i < 3 && p && p !== document.body; i++) {
+              for (let i = 0; i < 4 && p && p !== document.body; i++) {
                 const r = p.getBoundingClientRect();
-                if (r.width > 0 && r.width <= 260 && r.height <= 260) {
+                if (r.width > 0 && r.width <= 380 && r.height <= 220) {
                   p.setAttribute('data-pk-box', '1');
                   Array.from(p.children).forEach((ch) => {
                     if (ch !== btn && !ch.contains(btn)) {
@@ -133,34 +163,41 @@ jobs:
                 p = p.parentElement;
               }
 
-              const stop = () => {
-                if (window.__PK && typeof window.__PK.thrust === 'boolean') window.__PK.thrust = false;
-                ['Space', 'ArrowUp', 'KeyW'].forEach((code) => {
-                  window.dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true }));
-                });
-              };
-              window.addEventListener('pointerup', stop, { passive: true });
-              window.addEventListener('pointercancel', stop, { passive: true });
-              window.addEventListener('touchend', stop, { passive: true });
-              window.addEventListener('touchcancel', stop, { passive: true });
-              window.addEventListener('blur', stop);
-              return true;
+              if (!btn.__pkStopBound) {
+                btn.__pkStopBound = true;
+                const stop = () => {
+                  if (window.__PK && typeof window.__PK.thrust === 'boolean') window.__PK.thrust = false;
+                  ['Space', 'ArrowUp', 'KeyW'].forEach((code) => {
+                    window.dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true }));
+                  });
+                };
+                window.addEventListener('pointerup', stop, { passive: true });
+                window.addEventListener('pointercancel', stop, { passive: true });
+                window.addEventListener('touchend', stop, { passive: true });
+                window.addEventListener('touchcancel', stop, { passive: true });
+                window.addEventListener('blur', stop);
+              }
+              return statusHits.length > 0;
             }
 
-            if (!init()) {
-              let tries = 0;
-              const poll = origSetInterval(() => {
-                if (init() || ++tries > 20) origClearInterval(poll);
-              }, 500);
-            }
+            let tries = 0;
+            const poll = origSetInterval(() => {
+              const done = cleanHud();
+              if ((done && tries >= 2) || ++tries > 30) origClearInterval(poll);
+            }, 500);
           })();
           """
 
-          if "__pkFrameGuard" not in text:
-              text = patch_js + "\n" + text
-
-          js_path.write_text(text, encoding="utf-8")
-          print("Patched", js_path)
+          root = pathlib.Path("app/www")
+          targets = list(root.glob("code*.js"))
+          if not targets:
+              targets = [pathlib.Path("app/www/code0.js")]
+          for js_path in targets:
+              if js_path.exists():
+                  text = js_path.read_text(encoding="utf-8")
+                  if "__pkFrameGuard" not in text:
+                      js_path.write_text(patch_js + "\n" + text, encoding="utf-8")
+                      print("Patched", js_path)
           PY
 
       - name: Inject Yandex Rewarded ID (R-M-20695026-1)
