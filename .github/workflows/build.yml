@@ -25,9 +25,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p app
-          gh release download v1.0.2 --repo "${{ github.repository }}" --pattern "game.5.zip" --dir .
+          gh release download v1.0.2 --repo "${{ github.repository }}" --pattern "game.5.zip"
           unzip -q game.5.zip -d app
-  
+
       - name: Patch thrust button (orange circle only, fix sticky press)
         run: |
           python3 - <<'PY'
@@ -36,109 +36,128 @@ jobs:
           js_path = pathlib.Path("app/www/code0.js")
           text = js_path.read_text(encoding="utf-8")
 
-          old_block_start = "if (row1.nextElementSibling && row1.nextElementSibling.id !== 'edu-sub')"
-          if old_block_start in text:
-              text = text.replace(
-                  "desc.set.call(main, en ? 'THRUST: READY' : 'ТЯГА: ГОТОВ');",
-                  "if (main && main.parentElement) main.parentElement.style.display = 'none';"
-              )
-              text = text.replace(
-                  "desc.set.call(sub, en ? 'Hydrazine Thruster' : 'Гидразиновый двигатель');",
-                  "if (sub) sub.style.display = 'none';"
-              )
-
           patch_js = r"""
           ;(function () {
-            if (window.__pkThrustCleanPatch) return;
-            window.__pkThrustCleanPatch = true;
+            if (window.__pkFrameGuard) return;
+            window.__pkFrameGuard = true;
+
+            const origSetInterval = window.setInterval;
+            const activeIntervals = new Set();
+            window.setInterval = function (fn, delay) {
+              if (typeof delay === 'number' && delay > 0 && delay <= 250) return 0;
+              if (activeIntervals.size >= 12) return 0;
+              const id = origSetInterval.apply(this, arguments);
+              activeIntervals.add(id);
+              return id;
+            };
+
+            const origClearInterval = window.clearInterval;
+            window.clearInterval = function (id) {
+              activeIntervals.delete(id);
+              return origClearInterval.apply(this, arguments);
+            };
 
             const style = document.createElement('style');
             style.textContent = `
-              #edu-main, #edu-sub {
-                display: none !important;
-                visibility: hidden !important;
-                pointer-events: none !important;
+              #edu-main, #edu-sub { display: none !important; }
+              * {
+                backdrop-filter: none !important;
+                -webkit-backdrop-filter: none !important;
+                box-shadow: none !important;
+                text-shadow: none !important;
               }
-              [data-pk-thrust="1"] {
+              [data-pk-box="1"] {
+                background: transparent !important;
+                border: none !important;
+                padding: 0 !important;
+              }
+              [data-pk-hide="1"] { display: none !important; }
+              [data-pk-btn="1"] {
                 width: 84px !important;
                 height: 84px !important;
                 min-width: 84px !important;
                 min-height: 84px !important;
                 padding: 0 !important;
+                margin: 0 !important;
                 border-radius: 9999px !important;
                 border: none !important;
-                box-shadow: 0 6px 18px rgba(249, 115, 22, 0.45) !important;
-                background: radial-gradient(circle at 32% 28%, #fb923c, #ea580c 72%) !important;
+                background: #ea580c !important;
                 color: #fff7ed !important;
                 font-weight: 800 !important;
                 font-size: 14px !important;
-                letter-spacing: 0.04em !important;
                 display: inline-flex !important;
+                flex-direction: column !important;
                 align-items: center !important;
                 justify-content: center !important;
-                text-align: center !important;
                 touch-action: none !important;
                 user-select: none !important;
-                -webkit-user-select: none !important;
-                -webkit-touch-callout: none !important;
               }
             `;
             document.head.appendChild(style);
 
-            function findThrustButton() {
-              const nodes = document.querySelectorAll('button, [role="button"], div');
-              for (const el of nodes) {
-                const t = (el.textContent || '').trim().toUpperCase();
-                if ((t === 'ТЯГА' || t === 'THRUST') && el.children.length <= 1) {
-                  return el;
+            function findBtn() {
+              if (!document.body) return null;
+              const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+              let n;
+              while ((n = w.nextNode())) {
+                const t = (n.nodeValue || '').trim().toUpperCase();
+                if (t === 'ТЯГА' || t === 'THRUST') {
+                  let el = n.parentElement;
+                  while (el && el !== document.body) {
+                    const r = el.getBoundingClientRect();
+                    if (r.width >= 48 && r.height >= 48 && r.width <= 150 && r.height <= 150) return el;
+                    el = el.parentElement;
+                  }
+                  return n.parentElement;
                 }
               }
               return null;
             }
 
-            function releaseStick(btn) {
-              if (!btn) return;
-              ['pointerup', 'pointercancel', 'pointerleave', 'touchend', 'touchcancel', 'mouseup', 'mouseleave'].forEach((type) => {
-                try {
-                  btn.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
-                } catch (_) {}
-              });
-              if (window.__PK && typeof window.__PK.thrust === 'boolean') {
-                window.__PK.thrust = false;
+            function init() {
+              const btn = findBtn();
+              if (!btn) return false;
+              btn.setAttribute('data-pk-btn', '1');
+
+              let p = btn.parentElement;
+              for (let i = 0; i < 3 && p && p !== document.body; i++) {
+                const r = p.getBoundingClientRect();
+                if (r.width > 0 && r.width <= 260 && r.height <= 260) {
+                  p.setAttribute('data-pk-box', '1');
+                  Array.from(p.children).forEach((ch) => {
+                    if (ch !== btn && !ch.contains(btn)) {
+                      ch.setAttribute('data-pk-hide', '1');
+                    }
+                  });
+                }
+                p = p.parentElement;
               }
+
+              const stop = () => {
+                if (window.__PK && typeof window.__PK.thrust === 'boolean') window.__PK.thrust = false;
+                ['Space', 'ArrowUp', 'KeyW'].forEach((code) => {
+                  window.dispatchEvent(new KeyboardEvent('keyup', { code, bubbles: true }));
+                });
+              };
+              window.addEventListener('pointerup', stop, { passive: true });
+              window.addEventListener('pointercancel', stop, { passive: true });
+              window.addEventListener('touchend', stop, { passive: true });
+              window.addEventListener('touchcancel', stop, { passive: true });
+              window.addEventListener('blur', stop);
+              return true;
             }
 
-            let boundBtn = null;
-            function bind() {
-              const mainEl = document.getElementById('edu-main');
-              const subEl = document.getElementById('edu-sub');
-              if (mainEl) mainEl.remove();
-              if (subEl) subEl.remove();
-
-              const btn = findThrustButton();
-              if (!btn || btn === boundBtn) return;
-              boundBtn = btn;
-              btn.setAttribute('data-pk-thrust', '1');
-              btn.textContent = 'ТЯГА';
-
-              const reset = () => releaseStick(btn);
-              window.addEventListener('pointerup', reset, { passive: true, capture: true });
-              window.addEventListener('pointercancel', reset, { passive: true, capture: true });
-              window.addEventListener('touchend', reset, { passive: true, capture: true });
-              window.addEventListener('touchcancel', reset, { passive: true, capture: true });
-              window.addEventListener('mouseup', reset, { passive: true, capture: true });
-              window.addEventListener('blur', reset);
-              document.addEventListener('visibilitychange', () => {
-                if (document.hidden) reset();
-              });
+            if (!init()) {
+              let tries = 0;
+              const poll = origSetInterval(() => {
+                if (init() || ++tries > 20) origClearInterval(poll);
+              }, 500);
             }
-
-            setInterval(bind, 200);
           })();
           """
 
-          if "__pkThrustCleanPatch" not in text:
-              text = text + "\n" + patch_js
+          if "__pkFrameGuard" not in text:
+              text = patch_js + "\n" + text
 
           js_path.write_text(text, encoding="utf-8")
           print("Patched", js_path)
@@ -166,7 +185,7 @@ jobs:
             const configPath = path.join("app", "config.xml");
             if (fs.existsSync(configPath)) {
               let cfg = fs.readFileSync(configPath, "utf8");
-              cfg = cfg.replace(/android-versionCode="\d+"/, "android-versionCode=\"10002\"");
+              cfg = cfg.replace(/android-versionCode="\d+"/, "android-versionCode=\"2\"");
               fs.writeFileSync(configPath, cfg, "utf8");
             }
           '
@@ -175,9 +194,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release download v1.0.2 --repo "${{ github.repository }}" --pattern "release.jks" --dir . 2>/dev/null; then
-            keytool -genkey -v -keystore release.jks -alias rustore -keyalg RSA -keysize 2048 -validity 10000 -storepass solarprobe123 -keypass solarprobe123 -dname "CN=SeyidovGames,O=SeyidovGames,C=RU"
-            gh release upload v1.0.2 release.jks --repo "${{ github.repository }}" --clobber
+          if ! gh release download v1.0.2 --repo "${{ github.repository }}" --pattern "release.jks"; then
+            keytool -genkey -v -keystore release.jks -alias rustore -keyalg RSA -keysize 2048 -validity 10000 -storepass rustore123 -keypass rustore123 -dname "CN=SolarProbe,O=Indie,C=RU"
+            gh release upload v1.0.2 release.jks --repo "${{ github.repository }}"
           fi
 
       - name: Build and sign APK
@@ -186,7 +205,7 @@ jobs:
           npm install -g cordova
           cordova plugin add cordova-plugin-yandex-ads || true
           cordova platform add android
-          cordova build android --release -- --packageType=apk --keystore="../release.jks" --storePassword=solarprobe123 --alias=rustore --password=solarprobe123
+          cordova build android --release -- --packageType=apk --keystore="../release.jks" --storePassword=rustore123 --alias=rustore --password=rustore123
           cp platforms/android/app/build/outputs/apk/release/app-release.apk ../app-release-signed.apk
 
       - name: Upload signed APK
