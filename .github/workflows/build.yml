@@ -27,6 +27,18 @@ jobs:
           mkdir -p app
           gh release download v1.0.2 --repo "${{ github.repository }}" --pattern "game.5.zip" --dir .
           unzip -q game.5.zip -d app
+      - name: Inspect thrust button code
+        run: |
+          python3 -c '
+          import pathlib, re
+          for p in pathlib.Path("app").rglob("*"):
+              if p.is_file() and p.suffix in {".js", ".json", ".html"}:
+                  t = p.read_text(encoding="utf-8", errors="ignore")
+                  for m in re.finditer("Гидразиновый", t):
+                      print("FILE:", p)
+                      print(t[max(0, m.start()-1800):m.end()+2800])
+                      break
+          '
 
       - name: Inject Yandex Rewarded ID (R-M-20695026-1)
         run: |
