@@ -33,7 +33,7 @@ jobs:
           unzip -o "game (9).zip" -d build_app
           rm -rf build_app/platforms build_app/plugins build_app/node_modules build_app/package-lock.json
 
-      - name: Inject RSYA rewarded bridge with live status (without touching code0.js)
+      - name: Inject RSYA rewarded bridge (callbacks + events, code0.js untouched)
         working-directory: build_app
         run: |
           cat > www/rsya-bridge.js <<'EOF'
@@ -44,7 +44,7 @@ jobs:
             var waitingToShow = false;
             var showing = false;
             var activeTimerEl = null;
-            var lastStatus = "Ожидание deviceready";
+            var lastStatus = "Ожидание SDK...";
 
             function setStatus(text) {
               lastStatus = text;
@@ -62,22 +62,10 @@ jobs:
               return window.YandexAds || null;
             }
 
-            function loadVideo() {
-              var ads = getAds();
-              if (!ads || typeof ads.loadRewardedVideo !== "function") {
-                setStatus("YandexAds.loadRewardedVideo недоступен");
-                return;
-              }
-              setStatus("Загрузка блока " + REWARDED_BLOCK_ID + "...");
-              try {
-                var p = ads.loadRewardedVideo();
-                if (p && typeof p.catch === "function") {
-                  p.catch(function (err) {
-                    setStatus("Ошибка load: " + JSON.stringify(err));
-                  });
-                }
-              } catch (e) {
-                setStatus("Исключение load: " + e.message);
+            function grantReward() {
+              setStatus("Награда получена");
+              if (activeTimerEl) {
+                activeTimerEl.textContent = "0 сек";
               }
             }
 
@@ -88,23 +76,50 @@ jobs:
               waitingToShow = false;
               setStatus("Показ ролика...");
               try {
-                var p = ads.showRewardedVideo();
-                if (p && typeof p.catch === "function") {
-                  p.catch(function (err) {
+                ads.showRewardedVideo({
+                  onSuccess: function () {
+                    setStatus("Ролик открыт");
+                  },
+                  onFailure: function (err) {
                     showing = false;
                     setStatus("Ошибка show: " + JSON.stringify(err));
-                  });
-                }
+                  }
+                });
               } catch (e) {
                 showing = false;
                 setStatus("Исключение show: " + e.message);
               }
             }
 
+            function loadVideo() {
+              var ads = getAds();
+              if (!ads || typeof ads.loadRewardedVideo !== "function") return;
+              setStatus("Запрос ролика " + REWARDED_BLOCK_ID + "...");
+              try {
+                ads.loadRewardedVideo({
+                  onSuccess: function () {
+                    setStatus("Запрос принят, ждём ответ Яндекса...");
+                  },
+                  onFailure: function (err) {
+                    videoLoaded = false;
+                    setStatus("Отказ load: " + JSON.stringify(err));
+                  }
+                });
+              } catch (e) {
+                setStatus("Исключение load: " + e.message);
+              }
+            }
+
+            function bindEvent(ads, key, handler) {
+              var evName = (ads.events && ads.events[key]) ? ads.events[key] : key;
+              window.addEventListener(evName, handler);
+              document.addEventListener(evName, handler);
+            }
+
             function initAds() {
               var ads = getAds();
               if (!ads) {
-                setStatus("Плагин window.YandexAds не найден");
+                setStatus("window.YandexAds не найден");
                 return;
               }
               if (initialized) {
@@ -112,34 +127,30 @@ jobs:
                 return;
               }
               initialized = true;
-              setStatus("Инициализация SDK...");
 
-              window.addEventListener("rewardedVideoLoaded", function () {
+              bindEvent(ads, "rewardedVideoLoaded", function () {
                 videoLoaded = true;
-                setStatus("Ролик загружен");
-                if (waitingToShow) {
-                  showVideo();
-                }
+                setStatus("Ролик готов");
+                if (waitingToShow) showVideo();
               });
 
-              window.addEventListener("rewardedVideoFailedToLoad", function (ev) {
+              bindEvent(ads, "rewardedVideoFailedToLoad", function (ev) {
                 videoLoaded = false;
                 showing = false;
-                var detail = ev && (ev.error || ev.message || ev.detail || ev);
-                setStatus("Не загрузилось: " + JSON.stringify(detail));
-                if (waitingToShow) {
-                  waitingToShow = false;
-                }
+                waitingToShow = false;
+                var msg = ev && (ev.error || ev.message || ev.detail || ev);
+                setStatus("Ответ Яндекса: " + JSON.stringify(msg));
               });
 
-              window.addEventListener("rewardedVideoRewarded", function () {
-                setStatus("Награда получена");
-                if (activeTimerEl) {
-                  activeTimerEl.textContent = "0 сек";
-                }
+              bindEvent(ads, "rewardedVideoFailedToShow", function (ev) {
+                showing = false;
+                var msg = ev && (ev.error || ev.message || ev.detail || ev);
+                setStatus("Не показалось: " + JSON.stringify(msg));
               });
 
-              window.addEventListener("rewardedVideoClosed", function () {
+              bindEvent(ads, "rewardedVideoRewarded", grantReward);
+
+              bindEvent(ads, "rewardedVideoClosed", function () {
                 showing = false;
                 videoLoaded = false;
                 activeTimerEl = null;
@@ -149,15 +160,9 @@ jobs:
               try {
                 var p = ads.init({ rewardedBlockId: REWARDED_BLOCK_ID });
                 if (p && typeof p.then === "function") {
-                  p.then(
-                    function () {
-                      setStatus("SDK готов");
-                      loadVideo();
-                    },
-                    function (err) {
-                      setStatus("Ошибка init: " + JSON.stringify(err));
-                    }
-                  );
+                  p.then(loadVideo, function (err) {
+                    setStatus("Ошибка init: " + JSON.stringify(err));
+                  });
                 } else {
                   loadVideo();
                 }
