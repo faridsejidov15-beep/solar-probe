@@ -39,7 +39,7 @@ jobs:
         run: |
           npm install -g cordova@13
           cordova platform add android@15 --nosave
-          cordova plugin add https://github.com --nosave --force
+          cordova plugin add cordova-plugin-yandex-ads --nosave --force
 
       - name: Prepare signing keystore
         working-directory: build_app
