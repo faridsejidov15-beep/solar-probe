@@ -160,22 +160,6 @@ jobs:
           cordova plugin add cordova-plugin-yandex-ads --save
           cordova platform add android@15 --save
 
-      - name: Add Yandex Maven repository for SDK 8+
-        working-directory: build_app
-        run: |
-          python3 - <<'PY'
-          import pathlib
-          repo_block = (
-              'maven { url = uri("https://ads.maven.yandex.net/") '
-              'content { includeGroup("com.yandex.android"); '
-              'includeGroupAndSubgroups("com.yandex.ads") } }'
-          )
-          for path in pathlib.Path("platforms/android").rglob("*.gradle*"):
-              text = path.read_text(encoding="utf-8")
-              if "mavenCentral()" in text and "ads.maven.yandex.net" not in text:
-                  path.write_text(text.replace("mavenCentral()", "mavenCentral()\n        " + repo_block, 1), encoding="utf-8")
-          PY
-
       - name: Prepare signing keystore
         working-directory: build_app
         env:
