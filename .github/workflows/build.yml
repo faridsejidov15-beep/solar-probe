@@ -1,18 +1,25 @@
-name: Build RuStore APK
+name: Build Solar Probe for RuStore (RSYA)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'game (9).zip'
+      - '.github/workflows/**'
 
 jobs:
-  build:
+  build-android:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
@@ -20,78 +27,87 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Download and unpack game.5.zip
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p app
-          gh release download v1.0.2 --repo "${{ github.repository }}" --pattern "game.5.zip"
-          unzip -q game.5.zip -d app
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Find ION-CORE and thrust code
+      - name: Unpack GDevelop Cordova export
+        run: |
+          rm -rf build_app
+          mkdir -p build_app
+          unzip -o "game (9).zip" -d build_app
+          ls -la build_app
+
+      - name: Install Cordova, Android platform and Yandex Ads plugin
+        working-directory: build_app
+        run: |
+          npm install -g cordova@13
+          cordova platform add android@15 --nosave
+          cordova plugin add cordova-plugin-yandex-ads --nosave
+
+      - name: Configure Yandex Maven repository for SDK 8+
+        working-directory: build_app
         run: |
           python3 - <<'PY'
           import pathlib
-
-          root = pathlib.Path("app")
-          keys = ["ION-CORE", "PRESS OK", "ТЯГА", "THRUST", "edu-main", "__cleanThrustCircle"]
-          for p in sorted(root.rglob("*")):
-              if p.is_file() and p.suffix in (".js", ".html", ".css"):
-                  txt = p.read_text(encoding="utf-8", errors="ignore")
-                  for k in keys:
-                      idx = txt.find(k)
-                      if idx != -1:
-                          print(f"=== FILE: {p} | KEY: {k} ===")
-                          print(txt[max(0, idx - 300):idx + 600])
+          for path in pathlib.Path("platforms/android").rglob("*.gradle*"):
+              text = path.read_text(encoding="utf-8")
+              if "mavenCentral()" in text and "ads.maven.yandex.net" not in text:
+                  repo = (
+                      "mavenCentral()\n"
+                      "        maven { url = uri(\"https://yandex.net\") }"
+                  )
+                  path.write_text(text.replace("mavenCentral()", repo, 1), encoding="utf-8")
           PY
 
-      - name: Inject Yandex Rewarded ID (R-M-20695026-1)
+      - name: Prepare signing keystore
+        working-directory: build_app
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          node -e '
-            const fs = require("fs");
-            const path = require("path");
-            function walk(dir) {
-              for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-                const full = path.join(dir, entry.name);
-                if (entry.isDirectory()) walk(full);
-                else if (entry.name.endsWith(".js") || entry.name.endsWith(".html")) {
-                  let text = fs.readFileSync(full, "utf8");
-                  if (text.includes("5224354917")) {
-                    text = text.replaceAll("ca-app-pub-3940256099942544/5224354917", "R-M-20695026-1");
-                    fs.writeFileSync(full, text, "utf8");
-                  }
-                }
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > release.keystore
+            KS_PASS="$KEYSTORE_PASSWORD"
+            ALIAS="$KEY_ALIAS"
+            K_PASS="$KEY_PASSWORD"
+          else
+            KS_PASS="SolarProbeTemp2026"
+            ALIAS="solarprobe"
+            K_PASS="SolarProbeTemp2026"
+            keytool -genkeypair -v \
+              -keystore release.keystore \
+              -alias "$ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$KS_PASS" -keypass "$K_PASS" \
+              -dname "CN=Farid Seyidov, O=SeyidovGames, C=RU"
+          fi
+          cat > build.json <<EOF
+          {
+            "android": {
+              "release": {
+                "keystore": "release.keystore",
+                "storePassword": "$KS_PASS",
+                "alias": "$ALIAS",
+                "password": "$K_PASS",
+                "keystoreType": "jks"
               }
             }
-            walk("app");
-            const configPath = path.join("app", "config.xml");
-            if (fs.existsSync(configPath)) {
-              let cfg = fs.readFileSync(configPath, "utf8");
-              cfg = cfg.replace(/android-versionCode="\d+"/, "android-versionCode=\"2\"");
-              fs.writeFileSync(configPath, cfg, "utf8");
-            }
-          '
+          }
+          EOF
 
-      - name: Prepare signing key
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Build release APK and AAB
+        working-directory: build_app
         run: |
-          if ! gh release download v1.0.2 --repo "${{ github.repository }}" --pattern "release.jks" --dir . 2>/dev/null; then
-            keytool -genkey -v -keystore release.jks -alias rustore -keyalg RSA -keysize 2048 -validity 10000 -storepass solarprobe123 -keypass solarprobe123 -dname "CN=SeyidovGames,O=SeyidovGames,C=RU"
-            gh release upload v1.0.2 release.jks --repo "${{ github.repository }}" --clobber
-          fi
+          cordova build android --release --buildConfig=build.json -- --packageType=apk
+          cordova build android --release --buildConfig=build.json -- --packageType=bundle
 
-      - name: Build and sign APK
-        working-directory: app
-        run: |
-          npm install -g cordova
-          cordova plugin add cordova-plugin-yandex-ads || true
-          cordova platform add android
-          cordova build android --release -- --packageType=apk --keystore="../release.jks" --storePassword=solarprobe123 --alias=rustore --password=solarprobe123
-          cp platforms/android/app/build/outputs/apk/release/app-release.apk ../app-release-signed.apk
-
-      - name: Upload signed APK
+      - name: Upload RuStore artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: solar-probe-1.0.2-signed-apk
-          path: app-release-signed.apk
+          name: solar-probe-rustore-release
+          path: |
+            build_app/platforms/android/app/build/outputs/apk/release/*.apk
+            build_app/platforms/android/app/build/outputs/bundle/release/*.aab
+            build_app/release.keystore
