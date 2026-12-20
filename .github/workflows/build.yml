@@ -45,7 +45,7 @@ jobs:
                   print("=== FILE:", p, "===")
                   print(txt[max(0, idx - 300): idx + 1500])
           PY
-      - name: Add window.__pkGrantReward helper
+      - name: Add window.__pkGrantReward
         working-directory: build_app
         run: |
           python3 - <<'PY'
@@ -74,9 +74,25 @@ jobs:
             if (window.__PK && typeof window.__PK.save === 'function') {
               window.__PK.save();
             }
-            const overlay = document.getElementById('pk-ad-timer');
-            if (overlay) {
-              overlay.style.display = 'none';
+            const timerEl = document.getElementById('pk-ad-timer');
+            if (timerEl) {
+              let box = timerEl;
+              while (box.parentElement && box.parentElement !== document.body) {
+                const parent = box.parentElement;
+                const style = window.getComputedStyle(parent);
+                const txt = parent.innerText || '';
+                box = parent;
+                if (style.position === 'fixed' || txt.indexOf('РЕКЛАМНЫЙ КАНАЛ') !== -1) {
+                  break;
+                }
+              }
+              const btn = box.querySelector('button');
+              if (btn) {
+                btn.disabled = false;
+                try { btn.click(); } catch (e) {}
+              }
+              box.style.display = 'none';
+              box.style.pointerEvents = 'none';
             }
           };
           """
@@ -88,6 +104,7 @@ jobs:
           else:
               print("window.__pkGrantReward already present")
           PY
+
 
       - name: Inject clean 1-click RSYA rewarded bridge (R-M-20695026-1, code0.js untouched)
         working-directory: build_app
