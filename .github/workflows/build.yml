@@ -121,7 +121,7 @@ jobs:
               }
               setTimeout(function () {
                 if (window.__pkActiveOverlay && window.__pkActiveOverlay.parentNode) {
-                  try { window.__
+                  
                   try { window.__pkActiveOverlay.remove(); } catch (e) {}
                   window.__pkActiveOverlay = null;
                 }
