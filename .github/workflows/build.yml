@@ -73,7 +73,9 @@ jobs:
             var REWARDED_BLOCK_ID = "R-M-20695026-1";
 
             var initialized = false;
+            var initializing = false;
             var videoLoaded = false;
+            var videoLoading = false;
             var adRequestPending = false;
             var isShowing = false;
             var rewardGrantedForShow = false;
@@ -97,10 +99,18 @@ jobs:
 
             function loadVideo() {
               var ads = getAds();
-              if (!ads || videoLoaded) return;
+              if (!ads || !initialized || videoLoaded || videoLoading) return;
+              videoLoading = true;
               try {
-                ads.loadRewardedVideo({ blockId: REWARDED_BLOCK_ID });
-              } catch (e) {}
+                var p = ads.loadRewardedVideo({});
+                if (p && typeof p.catch === "function") {
+                  p.catch(function () {
+                    videoLoading = false;
+                  });
+                }
+              } catch (e) {
+                videoLoading = false;
+              }
             }
 
             function triggerShowOnce() {
@@ -110,12 +120,13 @@ jobs:
 
               adRequestPending = false;
               videoLoaded = false;
+              videoLoading = false;
               isShowing = true;
               rewardGrantedForShow = false;
               lastShowAt = Date.now();
 
               try {
-                var p = ads.showRewardedVideo();
+                var p = ads.showRewardedVideo({});
                 if (p && typeof p.catch === "function") {
                   p.catch(function () {
                     isShowing = false;
@@ -129,27 +140,29 @@ jobs:
             }
 
             function handleAdEvent(type) {
-              var low = String(type || "").toLowerCase();
-              if (low.indexOf("rewardedvideoloaded") !== -1 || low.indexOf("adloaded") !== -1) {
+              if (type === "rewardedLoaded") {
+                videoLoading = false;
                 videoLoaded = true;
                 if (adRequestPending && !isShowing) {
                   triggerShowOnce();
                 }
-              } else if (low.indexOf("failedtoload") !== -1 || low.indexOf("failedtoshow") !== -1) {
+              } else if (type === "rewardedFailedToLoad" || type === "rewardedFailedToShow") {
+                videoLoading = false;
                 videoLoaded = false;
                 adRequestPending = false;
                 isShowing = false;
                 setTimeout(loadVideo, 1500);
-              } else if (low.indexOf("didreward") !== -1 || low.indexOf("earn") !== -1 || low.indexOf("rewarded") !== -1) {
-                if (low.indexOf("loaded") === -1 && low.indexOf("dismiss") === -1 && low.indexOf("close") === -1 && !rewardGrantedForShow) {
+              } else if (type === "rewardedDidReward") {
+                if (!rewardGrantedForShow) {
                   rewardGrantedForShow = true;
                   adRequestPending = false;
                   finishNativeGameAd();
                 }
-              } else if (low.indexOf("dismiss") !== -1 || low.indexOf("close") !== -1) {
+              } else if (type === "rewardedDismissed") {
                 isShowing = false;
                 adRequestPending = false;
                 videoLoaded = false;
+                videoLoading = false;
                 if (rewardGrantedForShow) {
                   finishNativeGameAd();
                 }
@@ -157,35 +170,39 @@ jobs:
               }
             }
 
-            var origWinDispatch = window.dispatchEvent;
-            window.dispatchEvent = function (ev) {
-              try {
-                if (ev && ev.type) handleAdEvent(ev.type);
-              } catch (e) {}
-              return origWinDispatch.apply(this, arguments);
-            };
-
-            var origDocDispatch = document.dispatchEvent;
-            document.dispatchEvent = function (ev) {
-              try {
-                if (ev && ev.type) handleAdEvent(ev.type);
-              } catch (e) {}
-              return origDocDispatch.apply(this, arguments);
-            };
+            [
+              "rewardedLoaded",
+              "rewardedFailedToLoad",
+              "rewardedShown",
+              "rewardedFailedToShow",
+              "rewardedDismissed",
+              "rewardedDidReward"
+            ].forEach(function (evName) {
+              window.addEventListener(evName, function () { handleAdEvent(evName); }, false);
+              document.addEventListener(evName, function () { handleAdEvent(evName); }, false);
+            });
 
             function initAds() {
               var ads = getAds();
-              if (!ads || initialized) return;
-              initialized = true;
+              if (!ads || initialized || initializing) return;
+              initializing = true;
               try {
                 var p = ads.init({ rewardedBlockId: REWARDED_BLOCK_ID });
                 if (p && typeof p.then === "function") {
-                  p.then(loadVideo).catch(loadVideo);
+                  p.then(function () {
+                    initialized = true;
+                    initializing = false;
+                    loadVideo();
+                  }).catch(function () {
+                    initializing = false;
+                  });
                 } else {
+                  initialized = true;
+                  initializing = false;
                   loadVideo();
                 }
               } catch (e) {
-                loadVideo();
+                initializing = false;
               }
             }
 
@@ -194,9 +211,10 @@ jobs:
               if (!el) return;
               var txt = (el.innerText || el.textContent || "").trim();
               if (txt.indexOf("+1 Бак") !== -1 || txt.indexOf("+50 ТБ") !== -1) {
-                initAds();
                 adRequestPending = true;
-                if (videoLoaded && !isShowing) {
+                if (!initialized) {
+                  initAds();
+                } else if (videoLoaded && !isShowing) {
                   triggerShowOnce();
                 } else {
                   loadVideo();
@@ -225,13 +243,6 @@ jobs:
           npm install -g cordova@latest
           cordova plugin add cordova-plugin-yandex-ads || true
           cordova platform add android
-      - name: Inspect Yandex Ads plugin API
-        working-directory: build_app
-        run: |
-          echo "=== plugin.xml ==="
-          cat plugins/cordova-plugin-yandex-ads/plugin.xml 2>/dev/null || find plugins -maxdepth 3 -iname "*yandex*"
-          echo "=== plugin JS ==="
-          find plugins -path "*yandex*" -name "*.js" -print -exec head -n 250 {} +
 
       - name: Prepare signing keystore
         working-directory: build_app
