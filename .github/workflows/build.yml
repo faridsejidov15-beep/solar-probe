@@ -33,7 +33,7 @@ jobs:
           unzip -o "game (9).zip" -d build_app
           rm -rf build_app/platforms build_app/plugins build_app/node_modules build_app/package-lock.json
 
-      - name: Inject final RSYA rewarded bridge (R-M-20695026-1, code0.js untouched)
+      - name: Inject final RSYA rewarded bridge (single show per click, code0.js untouched)
         working-directory: build_app
         run: |
           cat > www/rsya-bridge.js <<'EOF'
@@ -43,41 +43,59 @@ jobs:
             var videoLoaded = false;
             var waitingToShow = false;
             var showing = false;
+            var shownForCurrentOverlay = false;
+            var rewardEarned = false;
             var activeTimerEl = null;
 
             function getAds() {
               return window.YandexAds || null;
             }
 
-            function grantReward() {
+            function finishOverlay() {
               if (activeTimerEl) {
                 activeTimerEl.textContent = "0 сек";
+                var modal = activeTimerEl.closest("div[style*='fixed'], div[style*='inset'], div");
+                if (modal && modal.parentNode && rewardEarned) {
+                  var closeBtn = modal.querySelector("button");
+                  if (closeBtn) {
+                    try { closeBtn.click(); } catch (e) {}
+                  }
+                }
               }
+              activeTimerEl = null;
+              waitingToShow = false;
+              showing = false;
+              shownForCurrentOverlay = false;
+              rewardEarned = false;
             }
 
             function showVideo() {
               var ads = getAds();
-              if (!ads || showing || typeof ads.showRewardedVideo !== "function") return;
+              if (!ads || showing || shownForCurrentOverlay || typeof ads.showRewardedVideo !== "function") return;
               showing = true;
+              shownForCurrentOverlay = true;
               waitingToShow = false;
               videoLoaded = false;
+              rewardEarned = false;
               try {
                 var p = ads.showRewardedVideo();
                 if (p && typeof p.catch === "function") {
                   p.catch(function () {
                     showing = false;
-                    loadVideo();
+                    waitingToShow = false;
+                    setTimeout(loadVideo, 4000);
                   });
                 }
               } catch (e) {
                 showing = false;
-                loadVideo();
+                waitingToShow = false;
+                setTimeout(loadVideo, 4000);
               }
             }
 
             function loadVideo() {
               var ads = getAds();
-              if (!ads || typeof ads.loadRewardedVideo !== "function") return;
+              if (!ads || videoLoaded || showing || typeof ads.loadRewardedVideo !== "function") return;
               try {
                 ads.loadRewardedVideo();
               } catch (e) {}
@@ -89,25 +107,30 @@ jobs:
 
               if (low.indexOf("didload") !== -1 || low.indexOf("loaded") !== -1) {
                 videoLoaded = true;
-                if (waitingToShow && activeTimerEl) {
+                if (waitingToShow && activeTimerEl && !shownForCurrentOverlay && !showing) {
                   showVideo();
                 }
               } else if (low.indexOf("fail") !== -1) {
                 videoLoaded = false;
                 showing = false;
-                setTimeout(loadVideo, 3000);
+                waitingToShow = false;
               } else if (
                 low.indexOf("didreward") !== -1 ||
-                low.indexOf("rewardedvideo") !== -1 && low.indexOf("rewarded") !== -1 ||
-                low.indexOf("earnw") !== -1 ||
-                low === "rewarded"
+                low.indexOf("earn") !== -1 ||
+                low === "rewarded" ||
+                (low.indexOf("rewardedvideo") !== -1 && low.indexOf("rewarded") !== -1)
               ) {
-                grantReward();
-              } else if (low.indexOf("dismiss") !== -1 || low.indexOf("close") !== -1) {
-                showing = false;
-                videoLoaded = false;
-                activeTimerEl = null;
-                loadVideo();
+                rewardEarned = true;
+                if (activeTimerEl) {
+                  activeTimerEl.textContent = "0 сек";
+                }
+              } else if (
+                low.indexOf("dismiss") !== -1 ||
+                low.indexOf("close") !== -1 ||
+                low.indexOf("hide") !== -1
+              ) {
+                finishOverlay();
+                setTimeout(loadVideo, 1500);
               }
             }
 
@@ -149,15 +172,19 @@ jobs:
               var timerEl = document.getElementById("pk-ad-timer");
               if (timerEl && timerEl !== activeTimerEl) {
                 activeTimerEl = timerEl;
+                shownForCurrentOverlay = false;
+                rewardEarned = false;
                 initAds();
-                if (videoLoaded) {
+                if (videoLoaded && !showing) {
                   showVideo();
                 } else {
                   waitingToShow = true;
                   loadVideo();
                 }
-              } else if (!timerEl) {
+              } else if (!timerEl && activeTimerEl) {
                 activeTimerEl = null;
+                waitingToShow = false;
+                shownForCurrentOverlay = false;
               }
             });
 
