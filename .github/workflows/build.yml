@@ -33,82 +33,88 @@ jobs:
           unzip -o "game (9).zip" -d build_app
           rm -rf build_app/platforms build_app/plugins build_app/node_modules build_app/package-lock.json
 
-      - name: Inject RSYA rewarded bridge (Promise + event tap + demo fallback, code0.js untouched)
+      - name: Inject final RSYA rewarded bridge (R-M-20695026-1, code0.js untouched)
         working-directory: build_app
         run: |
           cat > www/rsya-bridge.js <<'EOF'
           (function () {
             var PROD_BLOCK_ID = "R-M-20695026-1";
-            var DEMO_BLOCK_ID = "demo-rewarded-yandex";
-            var currentBlockId = PROD_BLOCK_ID;
+            var initialized = false;
             var videoLoaded = false;
             var waitingToShow = false;
             var showing = false;
-            var triedDemo = false;
-            var fallbackTimer = null;
             var activeTimerEl = null;
-            var lastStatus = "Ожидание SDK...";
-
-            function setStatus(text) {
-              lastStatus = text;
-              var el = document.getElementById("pk-rsya-status");
-              if (!el && activeTimerEl && activeTimerEl.parentNode) {
-                el = document.createElement("div");
-                el.id = "pk-rsya-status";
-                el.style.cssText = "margin-top:12px;font-size:12px;color:#94a3b8;max-width:360px;word-break:break-word;";
-                activeTimerEl.parentNode.appendChild(el);
-              }
-              if (el) el.textContent = text;
-            }
 
             function getAds() {
               return window.YandexAds || null;
             }
 
             function grantReward() {
-              setStatus("Награда получена");
               if (activeTimerEl) {
                 activeTimerEl.textContent = "0 сек";
               }
             }
 
-            function handleAdEvent(type, detail) {
-              var t = String(type || "");
-              var low = t.toLowerCase();
-              if (low.indexOf("reward") === -1 && low.indexOf("yandex") === -1) return;
+            function showVideo() {
+              var ads = getAds();
+              if (!ads || showing || typeof ads.showRewardedVideo !== "function") return;
+              showing = true;
+              waitingToShow = false;
+              videoLoaded = false;
+              try {
+                var p = ads.showRewardedVideo();
+                if (p && typeof p.catch === "function") {
+                  p.catch(function () {
+                    showing = false;
+                    loadVideo();
+                  });
+                }
+              } catch (e) {
+                showing = false;
+                loadVideo();
+              }
+            }
 
-              if (low.indexOf("loaded") !== -1) {
-                if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
+            function loadVideo() {
+              var ads = getAds();
+              if (!ads || typeof ads.loadRewardedVideo !== "function") return;
+              try {
+                ads.loadRewardedVideo();
+              } catch (e) {}
+            }
+
+            function handleAdEvent(type) {
+              var low = String(type || "").toLowerCase();
+              if (low.indexOf("reward") === -1) return;
+
+              if (low.indexOf("didload") !== -1 || low.indexOf("loaded") !== -1) {
                 videoLoaded = true;
-                setStatus("Ролик готов (" + currentBlockId + ")");
-                if (waitingToShow) showVideo();
+                if (waitingToShow && activeTimerEl) {
+                  showVideo();
+                }
               } else if (low.indexOf("fail") !== -1) {
-                if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
                 videoLoaded = false;
                 showing = false;
-                if (!triedDemo && currentBlockId === PROD_BLOCK_ID) {
-                  triedDemo = true;
-                  setStatus("Боевой блок пуст до публикации, пробую demo...");
-                  startWithBlock(DEMO_BLOCK_ID);
-                } else {
-                  setStatus("Событие " + t + ": " + JSON.stringify(detail || ""));
-                }
-              } else if (low.indexOf("rewarded") !== -1 && low.indexOf("video") !== -1) {
+                setTimeout(loadVideo, 3000);
+              } else if (
+                low.indexOf("didreward") !== -1 ||
+                low.indexOf("rewardedvideo") !== -1 && low.indexOf("rewarded") !== -1 ||
+                low.indexOf("earnw") !== -1 ||
+                low === "rewarded"
+              ) {
                 grantReward();
-              } else if (low.indexOf("closed") !== -1 || low.indexOf("dismiss") !== -1) {
+              } else if (low.indexOf("dismiss") !== -1 || low.indexOf("close") !== -1) {
                 showing = false;
                 videoLoaded = false;
                 activeTimerEl = null;
                 loadVideo();
-              } else {
-                setStatus("Событие: " + t);
               }
             }
 
             var origWinDispatch = window.dispatchEvent.bind(window);
             window.dispatchEvent = function (ev) {
               try {
-                if (ev && ev.type) handleAdEvent(ev.type, ev.detail || ev.error || ev.message);
+                if (ev && ev.type) handleAdEvent(ev.type);
               } catch (e) {}
               return origWinDispatch(ev);
             };
@@ -116,105 +122,42 @@ jobs:
             var origDocDispatch = document.dispatchEvent.bind(document);
             document.dispatchEvent = function (ev) {
               try {
-                if (ev && ev.type) handleAdEvent(ev.type, ev.detail || ev.error || ev.message);
+                if (ev && ev.type) handleAdEvent(ev.type);
               } catch (e) {}
               return origDocDispatch(ev);
             };
 
-            function showVideo() {
+            function initAds() {
               var ads = getAds();
-              if (!ads || showing || typeof ads.showRewardedVideo !== "function") return;
-              showing = true;
-              waitingToShow = false;
-              setStatus("Показ ролика (" + currentBlockId + ")...");
+              if (!ads || initialized) return;
+              initialized = true;
               try {
-                var p = ads.showRewardedVideo();
-                if (p && typeof p.catch === "function") {
-                  p.catch(function (err) {
-                    showing = false;
-                    setStatus("Ошибка show: " + JSON.stringify(err));
-                  });
-                }
-              } catch (e) {
-                showing = false;
-                setStatus("Исключение show: " + e.message);
-              }
-            }
-
-            function loadVideo() {
-              var ads = getAds();
-              if (!ads || typeof ads.loadRewardedVideo !== "function") return;
-              setStatus("Загрузка " + currentBlockId + "...");
-              if (fallbackTimer) clearTimeout(fallbackTimer);
-              if (!triedDemo && currentBlockId === PROD_BLOCK_ID) {
-                fallbackTimer = setTimeout(function () {
-                  if (!videoLoaded && !showing) {
-                    triedDemo = true;
-                    setStatus("Таймаут боевого блока, пробую demo...");
-                    startWithBlock(DEMO_BLOCK_ID);
-                  }
-                }, 5000);
-              }
-              try {
-                var p = ads.loadRewardedVideo();
+                var p = ads.init({ rewardedBlockId: PROD_BLOCK_ID });
                 if (p && typeof p.then === "function") {
-                  p.then(
-                    function (res) {
-                      setStatus("load OK (" + currentBlockId + "): " + JSON.stringify(res || ""));
-                    },
-                    function (err) {
-                      setStatus("load ERR (" + currentBlockId + "): " + JSON.stringify(err || ""));
-                    }
-                  );
-                }
-              } catch (e) {
-                setStatus("Исключение load: " + e.message);
-              }
-            }
-
-            function startWithBlock(blockId) {
-              var ads = getAds();
-              if (!ads) {
-                setStatus("window.YandexAds не найден");
-                return;
-              }
-              currentBlockId = blockId;
-              videoLoaded = false;
-              setStatus("init " + blockId + "...");
-              try {
-                var p = ads.init({ rewardedBlockId: blockId });
-                if (p && typeof p.then === "function") {
-                  p.then(
-                    function () { loadVideo(); },
-                    function (err) { setStatus("init ERR: " + JSON.stringify(err || "")); }
-                  );
+                  p.then(loadVideo, loadVideo);
                 } else {
                   loadVideo();
                 }
               } catch (e) {
-                setStatus("Исключение init: " + e.message);
+                loadVideo();
               }
             }
 
-            document.addEventListener("deviceready", function () {
-              startWithBlock(PROD_BLOCK_ID);
-            }, false);
+            document.addEventListener("deviceready", initAds, false);
 
             var observer = new MutationObserver(function () {
               var timerEl = document.getElementById("pk-ad-timer");
               if (timerEl && timerEl !== activeTimerEl) {
                 activeTimerEl = timerEl;
-                triedDemo = false;
-                setStatus(lastStatus);
+                initAds();
                 if (videoLoaded) {
                   showVideo();
                 } else {
                   waitingToShow = true;
-                  startWithBlock(PROD_BLOCK_ID);
+                  loadVideo();
                 }
               } else if (!timerEl) {
                 activeTimerEl = null;
-                if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
               }
             });
 
