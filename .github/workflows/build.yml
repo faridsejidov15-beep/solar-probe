@@ -2,11 +2,6 @@ name: Build Solar Probe for RuStore (RSYA)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'game (9).zip'
-      - '.github/workflows/**'
 
 jobs:
   build-android:
@@ -36,6 +31,7 @@ jobs:
           rm -rf build_app
           mkdir -p build_app
           unzip -o "game (9).zip" -d build_app
+          rm -rf build_app/platforms build_app/plugins build_app/node_modules
           ls -la build_app
 
       - name: Install Cordova, Android platform and Yandex Ads plugin
@@ -43,22 +39,7 @@ jobs:
         run: |
           npm install -g cordova@13
           cordova platform add android@15 --nosave
-          cordova plugin add cordova-plugin-yandex-ads --nosave
-
-      - name: Configure Yandex Maven repository for SDK 8+
-        working-directory: build_app
-        run: |
-          python3 - <<'PY'
-          import pathlib
-          for path in pathlib.Path("platforms/android").rglob("*.gradle*"):
-              text = path.read_text(encoding="utf-8")
-              if "mavenCentral()" in text and "ads.maven.yandex.net" not in text:
-                  repo = (
-                      "mavenCentral()\n"
-                      "        maven { url = uri(\"https://yandex.net\") }"
-                  )
-                  path.write_text(text.replace("mavenCentral()", repo, 1), encoding="utf-8")
-          PY
+          cordova plugin add https://github.com --nosave --force
 
       - name: Prepare signing keystore
         working-directory: build_app
