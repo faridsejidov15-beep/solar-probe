@@ -33,16 +33,19 @@ jobs:
           unzip -o "game (9).zip" -d build_app
           rm -rf build_app/platforms build_app/plugins build_app/node_modules build_app/package-lock.json
 
-      - name: Inject RSYA rewarded bridge (callbacks + events, code0.js untouched)
+      - name: Inject RSYA rewarded bridge (Promise + event tap + demo fallback, code0.js untouched)
         working-directory: build_app
         run: |
           cat > www/rsya-bridge.js <<'EOF'
           (function () {
-            var REWARDED_BLOCK_ID = "R-M-20695026-1";
-            var initialized = false;
+            var PROD_BLOCK_ID = "R-M-20695026-1";
+            var DEMO_BLOCK_ID = "demo-rewarded-yandex";
+            var currentBlockId = PROD_BLOCK_ID;
             var videoLoaded = false;
             var waitingToShow = false;
             var showing = false;
+            var triedDemo = false;
+            var fallbackTimer = null;
             var activeTimerEl = null;
             var lastStatus = "Ожидание SDK...";
 
@@ -52,7 +55,7 @@ jobs:
               if (!el && activeTimerEl && activeTimerEl.parentNode) {
                 el = document.createElement("div");
                 el.id = "pk-rsya-status";
-                el.style.cssText = "margin-top:12px;font-size:12px;color:#94a3b8;max-width:340px;word-break:break-word;";
+                el.style.cssText = "margin-top:12px;font-size:12px;color:#94a3b8;max-width:360px;word-break:break-word;";
                 activeTimerEl.parentNode.appendChild(el);
               }
               if (el) el.textContent = text;
@@ -69,22 +72,69 @@ jobs:
               }
             }
 
+            function handleAdEvent(type, detail) {
+              var t = String(type || "");
+              var low = t.toLowerCase();
+              if (low.indexOf("reward") === -1 && low.indexOf("yandex") === -1) return;
+
+              if (low.indexOf("loaded") !== -1) {
+                if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
+                videoLoaded = true;
+                setStatus("Ролик готов (" + currentBlockId + ")");
+                if (waitingToShow) showVideo();
+              } else if (low.indexOf("fail") !== -1) {
+                if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
+                videoLoaded = false;
+                showing = false;
+                if (!triedDemo && currentBlockId === PROD_BLOCK_ID) {
+                  triedDemo = true;
+                  setStatus("Боевой блок пуст до публикации, пробую demo...");
+                  startWithBlock(DEMO_BLOCK_ID);
+                } else {
+                  setStatus("Событие " + t + ": " + JSON.stringify(detail || ""));
+                }
+              } else if (low.indexOf("rewarded") !== -1 && low.indexOf("video") !== -1) {
+                grantReward();
+              } else if (low.indexOf("closed") !== -1 || low.indexOf("dismiss") !== -1) {
+                showing = false;
+                videoLoaded = false;
+                activeTimerEl = null;
+                loadVideo();
+              } else {
+                setStatus("Событие: " + t);
+              }
+            }
+
+            var origWinDispatch = window.dispatchEvent.bind(window);
+            window.dispatchEvent = function (ev) {
+              try {
+                if (ev && ev.type) handleAdEvent(ev.type, ev.detail || ev.error || ev.message);
+              } catch (e) {}
+              return origWinDispatch(ev);
+            };
+
+            var origDocDispatch = document.dispatchEvent.bind(document);
+            document.dispatchEvent = function (ev) {
+              try {
+                if (ev && ev.type) handleAdEvent(ev.type, ev.detail || ev.error || ev.message);
+              } catch (e) {}
+              return origDocDispatch(ev);
+            };
+
             function showVideo() {
               var ads = getAds();
               if (!ads || showing || typeof ads.showRewardedVideo !== "function") return;
               showing = true;
               waitingToShow = false;
-              setStatus("Показ ролика...");
+              setStatus("Показ ролика (" + currentBlockId + ")...");
               try {
-                ads.showRewardedVideo({
-                  onSuccess: function () {
-                    setStatus("Ролик открыт");
-                  },
-                  onFailure: function (err) {
+                var p = ads.showRewardedVideo();
+                if (p && typeof p.catch === "function") {
+                  p.catch(function (err) {
                     showing = false;
                     setStatus("Ошибка show: " + JSON.stringify(err));
-                  }
-                });
+                  });
+                }
               } catch (e) {
                 showing = false;
                 setStatus("Исключение show: " + e.message);
@@ -94,75 +144,50 @@ jobs:
             function loadVideo() {
               var ads = getAds();
               if (!ads || typeof ads.loadRewardedVideo !== "function") return;
-              setStatus("Запрос ролика " + REWARDED_BLOCK_ID + "...");
-              try {
-                ads.loadRewardedVideo({
-                  onSuccess: function () {
-                    setStatus("Запрос принят, ждём ответ Яндекса...");
-                  },
-                  onFailure: function (err) {
-                    videoLoaded = false;
-                    setStatus("Отказ load: " + JSON.stringify(err));
+              setStatus("Загрузка " + currentBlockId + "...");
+              if (fallbackTimer) clearTimeout(fallbackTimer);
+              if (!triedDemo && currentBlockId === PROD_BLOCK_ID) {
+                fallbackTimer = setTimeout(function () {
+                  if (!videoLoaded && !showing) {
+                    triedDemo = true;
+                    setStatus("Таймаут боевого блока, пробую demo...");
+                    startWithBlock(DEMO_BLOCK_ID);
                   }
-                });
+                }, 5000);
+              }
+              try {
+                var p = ads.loadRewardedVideo();
+                if (p && typeof p.then === "function") {
+                  p.then(
+                    function (res) {
+                      setStatus("load OK (" + currentBlockId + "): " + JSON.stringify(res || ""));
+                    },
+                    function (err) {
+                      setStatus("load ERR (" + currentBlockId + "): " + JSON.stringify(err || ""));
+                    }
+                  );
+                }
               } catch (e) {
                 setStatus("Исключение load: " + e.message);
               }
             }
 
-            function bindEvent(ads, key, handler) {
-              var evName = (ads.events && ads.events[key]) ? ads.events[key] : key;
-              window.addEventListener(evName, handler);
-              document.addEventListener(evName, handler);
-            }
-
-            function initAds() {
+            function startWithBlock(blockId) {
               var ads = getAds();
               if (!ads) {
                 setStatus("window.YandexAds не найден");
                 return;
               }
-              if (initialized) {
-                setStatus(lastStatus);
-                return;
-              }
-              initialized = true;
-
-              bindEvent(ads, "rewardedVideoLoaded", function () {
-                videoLoaded = true;
-                setStatus("Ролик готов");
-                if (waitingToShow) showVideo();
-              });
-
-              bindEvent(ads, "rewardedVideoFailedToLoad", function (ev) {
-                videoLoaded = false;
-                showing = false;
-                waitingToShow = false;
-                var msg = ev && (ev.error || ev.message || ev.detail || ev);
-                setStatus("Ответ Яндекса: " + JSON.stringify(msg));
-              });
-
-              bindEvent(ads, "rewardedVideoFailedToShow", function (ev) {
-                showing = false;
-                var msg = ev && (ev.error || ev.message || ev.detail || ev);
-                setStatus("Не показалось: " + JSON.stringify(msg));
-              });
-
-              bindEvent(ads, "rewardedVideoRewarded", grantReward);
-
-              bindEvent(ads, "rewardedVideoClosed", function () {
-                showing = false;
-                videoLoaded = false;
-                activeTimerEl = null;
-                loadVideo();
-              });
-
+              currentBlockId = blockId;
+              videoLoaded = false;
+              setStatus("init " + blockId + "...");
               try {
-                var p = ads.init({ rewardedBlockId: REWARDED_BLOCK_ID });
+                var p = ads.init({ rewardedBlockId: blockId });
                 if (p && typeof p.then === "function") {
-                  p.then(loadVideo, function (err) {
-                    setStatus("Ошибка init: " + JSON.stringify(err));
-                  });
+                  p.then(
+                    function () { loadVideo(); },
+                    function (err) { setStatus("init ERR: " + JSON.stringify(err || "")); }
+                  );
                 } else {
                   loadVideo();
                 }
@@ -171,22 +196,25 @@ jobs:
               }
             }
 
-            document.addEventListener("deviceready", initAds, false);
+            document.addEventListener("deviceready", function () {
+              startWithBlock(PROD_BLOCK_ID);
+            }, false);
 
             var observer = new MutationObserver(function () {
               var timerEl = document.getElementById("pk-ad-timer");
               if (timerEl && timerEl !== activeTimerEl) {
                 activeTimerEl = timerEl;
+                triedDemo = false;
                 setStatus(lastStatus);
-                initAds();
                 if (videoLoaded) {
                   showVideo();
                 } else {
                   waitingToShow = true;
-                  loadVideo();
+                  startWithBlock(PROD_BLOCK_ID);
                 }
               } else if (!timerEl) {
                 activeTimerEl = null;
+                if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null; }
               }
             });
 
