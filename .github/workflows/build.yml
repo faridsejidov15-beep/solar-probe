@@ -33,7 +33,7 @@ jobs:
           unzip -o "game (9).zip" -d build_app
           rm -rf build_app/platforms build_app/plugins build_app/node_modules build_app/package-lock.json
 
-      - name: Inject RSYA rewarded bridge (R-M-20695026-1) without touching code0.js
+      - name: Inject RSYA rewarded bridge with live status (without touching code0.js)
         working-directory: build_app
         run: |
           cat > www/rsya-bridge.js <<'EOF'
@@ -44,6 +44,19 @@ jobs:
             var waitingToShow = false;
             var showing = false;
             var activeTimerEl = null;
+            var lastStatus = "Ожидание deviceready";
+
+            function setStatus(text) {
+              lastStatus = text;
+              var el = document.getElementById("pk-rsya-status");
+              if (!el && activeTimerEl && activeTimerEl.parentNode) {
+                el = document.createElement("div");
+                el.id = "pk-rsya-status";
+                el.style.cssText = "margin-top:12px;font-size:12px;color:#94a3b8;max-width:340px;word-break:break-word;";
+                activeTimerEl.parentNode.appendChild(el);
+              }
+              if (el) el.textContent = text;
+            }
 
             function getAds() {
               return window.YandexAds || null;
@@ -51,10 +64,21 @@ jobs:
 
             function loadVideo() {
               var ads = getAds();
-              if (!ads || typeof ads.loadRewardedVideo !== "function") return;
+              if (!ads || typeof ads.loadRewardedVideo !== "function") {
+                setStatus("YandexAds.loadRewardedVideo недоступен");
+                return;
+              }
+              setStatus("Загрузка блока " + REWARDED_BLOCK_ID + "...");
               try {
-                ads.loadRewardedVideo();
-              } catch (e) {}
+                var p = ads.loadRewardedVideo();
+                if (p && typeof p.catch === "function") {
+                  p.catch(function (err) {
+                    setStatus("Ошибка load: " + JSON.stringify(err));
+                  });
+                }
+              } catch (e) {
+                setStatus("Исключение load: " + e.message);
+              }
             }
 
             function showVideo() {
@@ -62,35 +86,54 @@ jobs:
               if (!ads || showing || typeof ads.showRewardedVideo !== "function") return;
               showing = true;
               waitingToShow = false;
+              setStatus("Показ ролика...");
               try {
-                ads.showRewardedVideo();
+                var p = ads.showRewardedVideo();
+                if (p && typeof p.catch === "function") {
+                  p.catch(function (err) {
+                    showing = false;
+                    setStatus("Ошибка show: " + JSON.stringify(err));
+                  });
+                }
               } catch (e) {
                 showing = false;
+                setStatus("Исключение show: " + e.message);
               }
             }
 
             function initAds() {
               var ads = getAds();
-              if (!ads || initialized) return;
+              if (!ads) {
+                setStatus("Плагин window.YandexAds не найден");
+                return;
+              }
+              if (initialized) {
+                setStatus(lastStatus);
+                return;
+              }
               initialized = true;
+              setStatus("Инициализация SDK...");
 
               window.addEventListener("rewardedVideoLoaded", function () {
                 videoLoaded = true;
+                setStatus("Ролик загружен");
                 if (waitingToShow) {
                   showVideo();
                 }
               });
 
-              window.addEventListener("rewardedVideoFailedToLoad", function () {
+              window.addEventListener("rewardedVideoFailedToLoad", function (ev) {
                 videoLoaded = false;
                 showing = false;
+                var detail = ev && (ev.error || ev.message || ev.detail || ev);
+                setStatus("Не загрузилось: " + JSON.stringify(detail));
                 if (waitingToShow) {
                   waitingToShow = false;
-                  setTimeout(loadVideo, 3000);
                 }
               });
 
               window.addEventListener("rewardedVideoRewarded", function () {
+                setStatus("Награда получена");
                 if (activeTimerEl) {
                   activeTimerEl.textContent = "0 сек";
                 }
@@ -106,12 +149,20 @@ jobs:
               try {
                 var p = ads.init({ rewardedBlockId: REWARDED_BLOCK_ID });
                 if (p && typeof p.then === "function") {
-                  p.then(loadVideo, loadVideo);
+                  p.then(
+                    function () {
+                      setStatus("SDK готов");
+                      loadVideo();
+                    },
+                    function (err) {
+                      setStatus("Ошибка init: " + JSON.stringify(err));
+                    }
+                  );
                 } else {
                   loadVideo();
                 }
               } catch (e) {
-                loadVideo();
+                setStatus("Исключение init: " + e.message);
               }
             }
 
@@ -121,6 +172,7 @@ jobs:
               var timerEl = document.getElementById("pk-ad-timer");
               if (timerEl && timerEl !== activeTimerEl) {
                 activeTimerEl = timerEl;
+                setStatus(lastStatus);
                 initAds();
                 if (videoLoaded) {
                   showVideo();
