@@ -175,6 +175,7 @@ jobs:
                 setTimeout(loadVideo, 300);
               }
             }
+            window.__pkStartAd = function () { adRequestPending = true; if (!initialized) initAds(); else if (videoLoaded && !isShowing) triggerShowOnce(); else loadVideo(); };
 
             function handleAdEvent(type, data) {
               var low = String(type || "").toLowerCase();
