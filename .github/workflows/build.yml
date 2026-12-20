@@ -33,44 +33,50 @@ jobs:
           unzip -o "game (9).zip" -d build_app
           rm -rf build_app/platforms build_app/plugins build_app/node_modules build_app/package-lock.json
 
-      - name: Inject strict 1-click RSYA rewarded bridge (tank + 50 TB fix, code0.js untouched)
+      - name: Inspect ad reward branch in code0.js (read-only log)
+        working-directory: build_app
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          for p in pathlib.Path("www").rglob("*.js"):
+              txt = p.read_text(encoding="utf-8", errors="ignore")
+              idx = txt.find("tank1")
+              if idx != -1:
+                  print("=== FILE:", p, "===")
+                  print(txt[max(0, idx - 300): idx + 1500])
+          PY
+
+      - name: Inject clean 1-click RSYA rewarded bridge (R-M-20695026-1, code0.js untouched)
         working-directory: build_app
         run: |
           cat > www/rsya-bridge.js <<'EOF'
           (function () {
-            var PROD_BLOCK_ID = "R-M-20695026-1";
+            var REWARDED_BLOCK_ID = "R-M-20695026-1";
+
             var initialized = false;
             var videoLoaded = false;
             var adRequestPending = false;
             var isShowing = false;
             var lastShowAt = 0;
-            var rewardHandled = false;
 
             function getAds() {
               return window.YandexAds || null;
             }
 
-            function completeGameOverlay() {
-              if (rewardHandled) return;
-              rewardHandled = true;
+            function closeGameOverlay() {
               var timerEl = document.getElementById("pk-ad-timer");
               if (!timerEl) return;
               timerEl.textContent = "0 сек";
-              setTimeout(function () {
-                var el = document.getElementById("pk-ad-timer");
-                if (!el) return;
-                var node = el.parentElement;
-                while (node && node !== document.body) {
-                  var buttons = node.querySelectorAll("button");
-                  if (buttons.length > 0) {
-                    var targetBtn = buttons[buttons.length - 1];
-                    targetBtn.disabled = false;
-                    try { targetBtn.click(); } catch (e) {}
-                    break;
-                  }
-                  node = node.parentElement;
+              var node = timerEl.parentElement;
+              while (node && node !== document.body) {
+                var btn = node.querySelector("button");
+                if (btn) {
+                  btn.disabled = false;
+                  try { btn.click(); } catch (e) {}
+                  break;
                 }
-              }, 250);
+                node = node.parentElement;
+              }
             }
 
             function loadVideo() {
@@ -89,7 +95,6 @@ jobs:
               adRequestPending = false;
               videoLoaded = false;
               isShowing = true;
-              rewardHandled = false;
               lastShowAt = Date.now();
 
               try {
@@ -122,11 +127,10 @@ jobs:
               } else if (
                 low.indexOf("didreward") !== -1 ||
                 low.indexOf("earn") !== -1 ||
-                low === "rewarded" ||
-                (low.indexOf("rewardedvideo") !== -1 && low.indexOf("rewarded") !== -1)
+                low === "rewarded"
               ) {
                 adRequestPending = false;
-                completeGameOverlay();
+                closeGameOverlay();
               } else if (
                 low.indexOf("dismiss") !== -1 ||
                 low.indexOf("close") !== -1 ||
@@ -160,7 +164,7 @@ jobs:
               if (!ads || initialized) return;
               initialized = true;
               try {
-                var p = ads.init({ rewardedBlockId: PROD_BLOCK_ID });
+                var p = ads.init({ rewardedBlockId: REWARDED_BLOCK_ID });
                 if (p && typeof p.then === "function") {
                   p.then(loadVideo, loadVideo);
                 } else {
@@ -176,10 +180,10 @@ jobs:
               var el = ev.target && ev.target.closest ? ev.target.closest("button, [role='button'], div") : null;
               if (!el) return;
               var txt = (el.innerText || el.textContent || "").trim();
-              if (txt.length > 40) return;
+              if (txt.length > 45) return;
+
               if (txt.indexOf("+1 Бак") !== -1 || txt.indexOf("+50 ТБ") !== -1) {
                 initAds();
-                rewardHandled = false;
                 adRequestPending = true;
                 if (videoLoaded && !isShowing) {
                   triggerShowOnce();
@@ -189,7 +193,6 @@ jobs:
               }
             }
 
-            document.addEventListener("pointerdown", onUserTap, true);
             document.addEventListener("click", onUserTap, true);
             document.addEventListener("deviceready", initAds, false);
           })();
