@@ -225,6 +225,13 @@ jobs:
           npm install -g cordova@latest
           cordova plugin add cordova-plugin-yandex-ads || true
           cordova platform add android
+      - name: Inspect Yandex Ads plugin API
+        working-directory: build_app
+        run: |
+          echo "=== plugin.xml ==="
+          cat plugins/cordova-plugin-yandex-ads/plugin.xml 2>/dev/null || find plugins -maxdepth 3 -iname "*yandex*"
+          echo "=== plugin JS ==="
+          find plugins -path "*yandex*" -name "*.js" -print -exec head -n 250 {} +
 
       - name: Prepare signing keystore
         working-directory: build_app
