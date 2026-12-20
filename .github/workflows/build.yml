@@ -33,7 +33,7 @@ jobs:
           unzip -o "game (9).zip" -d build_app
           rm -rf build_app/platforms build_app/plugins build_app/node_modules build_app/package-lock.json
 
-      - name: Inject final RSYA rewarded bridge (single show per click, code0.js untouched)
+      - name: Inject strict 1-click RSYA rewarded bridge (code0.js untouched)
         working-directory: build_app
         run: |
           cat > www/rsya-bridge.js <<'EOF'
@@ -41,64 +41,59 @@ jobs:
             var PROD_BLOCK_ID = "R-M-20695026-1";
             var initialized = false;
             var videoLoaded = false;
-            var waitingToShow = false;
-            var showing = false;
-            var shownForCurrentOverlay = false;
-            var rewardEarned = false;
-            var activeTimerEl = null;
+            var adRequestPending = false;
+            var isShowing = false;
+            var lastShowAt = 0;
 
             function getAds() {
               return window.YandexAds || null;
             }
 
-            function finishOverlay() {
-              if (activeTimerEl) {
-                activeTimerEl.textContent = "0 сек";
-                var modal = activeTimerEl.closest("div[style*='fixed'], div[style*='inset'], div");
-                if (modal && modal.parentNode && rewardEarned) {
-                  var closeBtn = modal.querySelector("button");
-                  if (closeBtn) {
-                    try { closeBtn.click(); } catch (e) {}
-                  }
+            function closeGameOverlay() {
+              var timerEl = document.getElementById("pk-ad-timer");
+              if (!timerEl) return;
+              timerEl.textContent = "0 сек";
+              var node = timerEl.parentElement;
+              while (node && node !== document.body) {
+                var btn = node.querySelector("button");
+                if (btn) {
+                  try { btn.click(); } catch (e) {}
+                  break;
                 }
-              }
-              activeTimerEl = null;
-              waitingToShow = false;
-              showing = false;
-              shownForCurrentOverlay = false;
-              rewardEarned = false;
-            }
-
-            function showVideo() {
-              var ads = getAds();
-              if (!ads || showing || shownForCurrentOverlay || typeof ads.showRewardedVideo !== "function") return;
-              showing = true;
-              shownForCurrentOverlay = true;
-              waitingToShow = false;
-              videoLoaded = false;
-              rewardEarned = false;
-              try {
-                var p = ads.showRewardedVideo();
-                if (p && typeof p.catch === "function") {
-                  p.catch(function () {
-                    showing = false;
-                    waitingToShow = false;
-                    setTimeout(loadVideo, 4000);
-                  });
-                }
-              } catch (e) {
-                showing = false;
-                waitingToShow = false;
-                setTimeout(loadVideo, 4000);
+                node = node.parentElement;
               }
             }
 
             function loadVideo() {
               var ads = getAds();
-              if (!ads || videoLoaded || showing || typeof ads.loadRewardedVideo !== "function") return;
+              if (!ads || videoLoaded || isShowing || typeof ads.loadRewardedVideo !== "function") return;
               try {
                 ads.loadRewardedVideo();
               } catch (e) {}
+            }
+
+            function triggerShowOnce() {
+              var ads = getAds();
+              if (!ads || !adRequestPending || isShowing || !videoLoaded) return;
+              if (Date.now() - lastShowAt < 4000) return;
+
+              adRequestPending = false;
+              videoLoaded = false;
+              isShowing = true;
+              lastShowAt = Date.now();
+
+              try {
+                var p = ads.showRewardedVideo();
+                if (p && typeof p.catch === "function") {
+                  p.catch(function () {
+                    isShowing = false;
+                    setTimeout(loadVideo, 3000);
+                  });
+                }
+              } catch (e) {
+                isShowing = false;
+                setTimeout(loadVideo, 3000);
+              }
             }
 
             function handleAdEvent(type) {
@@ -107,30 +102,30 @@ jobs:
 
               if (low.indexOf("didload") !== -1 || low.indexOf("loaded") !== -1) {
                 videoLoaded = true;
-                if (waitingToShow && activeTimerEl && !shownForCurrentOverlay && !showing) {
-                  showVideo();
+                if (adRequestPending && !isShowing) {
+                  triggerShowOnce();
                 }
               } else if (low.indexOf("fail") !== -1) {
                 videoLoaded = false;
-                showing = false;
-                waitingToShow = false;
+                isShowing = false;
+                adRequestPending = false;
               } else if (
                 low.indexOf("didreward") !== -1 ||
                 low.indexOf("earn") !== -1 ||
                 low === "rewarded" ||
                 (low.indexOf("rewardedvideo") !== -1 && low.indexOf("rewarded") !== -1)
               ) {
-                rewardEarned = true;
-                if (activeTimerEl) {
-                  activeTimerEl.textContent = "0 сек";
-                }
+                adRequestPending = false;
+                closeGameOverlay();
               } else if (
                 low.indexOf("dismiss") !== -1 ||
                 low.indexOf("close") !== -1 ||
                 low.indexOf("hide") !== -1
               ) {
-                finishOverlay();
-                setTimeout(loadVideo, 1500);
+                isShowing = false;
+                adRequestPending = false;
+                videoLoaded = false;
+                setTimeout(loadVideo, 3000);
               }
             }
 
@@ -166,31 +161,26 @@ jobs:
               }
             }
 
-            document.addEventListener("deviceready", initAds, false);
-
-            var observer = new MutationObserver(function () {
-              var timerEl = document.getElementById("pk-ad-timer");
-              if (timerEl && timerEl !== activeTimerEl) {
-                activeTimerEl = timerEl;
-                shownForCurrentOverlay = false;
-                rewardEarned = false;
+            function onUserTap(ev) {
+              if (!ev || !ev.isTrusted) return;
+              var el = ev.target && ev.target.closest ? ev.target.closest("button, [role='button'], div") : null;
+              if (!el) return;
+              var txt = (el.innerText || el.textContent || "").trim();
+              if (txt.length > 40) return;
+              if (txt.indexOf("+1 Бак") !== -1 || txt.indexOf("+50 ТБ") !== -1) {
                 initAds();
-                if (videoLoaded && !showing) {
-                  showVideo();
+                adRequestPending = true;
+                if (videoLoaded && !isShowing) {
+                  triggerShowOnce();
                 } else {
-                  waitingToShow = true;
                   loadVideo();
                 }
-              } else if (!timerEl && activeTimerEl) {
-                activeTimerEl = null;
-                waitingToShow = false;
-                shownForCurrentOverlay = false;
               }
-            });
-
-            if (document.documentElement) {
-              observer.observe(document.documentElement, { childList: true, subtree: true });
             }
+
+            document.addEventListener("pointerdown", onUserTap, true);
+            document.addEventListener("click", onUserTap, true);
+            document.addEventListener("deviceready", initAds, false);
           })();
           EOF
           python3 - <<'PY'
