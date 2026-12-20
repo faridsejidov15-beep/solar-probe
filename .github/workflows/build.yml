@@ -31,15 +31,16 @@ jobs:
           rm -rf build_app
           mkdir -p build_app
           unzip -o "game (9).zip" -d build_app
-          rm -rf build_app/platforms build_app/plugins build_app/node_modules
+          rm -rf build_app/platforms build_app/plugins build_app/node_modules build_app/package-lock.json
           ls -la build_app
 
-      - name: Install Cordova, Android platform and Yandex Ads plugin
+      - name: Install Cordova, Yandex Ads plugin and Android platform
         working-directory: build_app
         run: |
-          npm install -g cordova@13
-          cordova platform add android@15 --nosave
-          cordova plugin add cordova-plugin-yandex-ads --nosave --force
+          npm install -g cordova@latest
+          cordova --version
+          cordova plugin add cordova-plugin-yandex-ads --save
+          cordova platform add android@15 --save
 
       - name: Prepare signing keystore
         working-directory: build_app
