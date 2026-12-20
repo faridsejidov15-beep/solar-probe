@@ -301,6 +301,9 @@ jobs:
             }
 
             document.addEventListener("deviceready", initAds, false);
+                      document.addEventListener("pointerdown", onUserTap, true);
+            document.addEventListener("touchstart", onUserTap, true);
+
             document.addEventListener("click", onUserTap, true);
           })();
           EOF
