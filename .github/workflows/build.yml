@@ -45,6 +45,49 @@ jobs:
                   print("=== FILE:", p, "===")
                   print(txt[max(0, idx - 300): idx + 1500])
           PY
+      - name: Add window.__pkGrantReward helper
+        working-directory: build_app
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("www/code0.js")
+          src = path.read_text(encoding="utf-8")
+
+          anchor = "lastBank = s.bank;"
+          if anchor not in src:
+              raise SystemExit(f"Anchor not found in {path}: {anchor}")
+
+          helper = """
+          window.__pkGrantReward = function (mode) {
+            if (typeof s !== 'undefined' && s) {
+              if (mode === 'tank1') {
+                const tankKey = ['fu', 'fuel', 'tanks', 'bak'].find(function (k) {
+                  return typeof s[k] === 'number';
+                });
+                if (tankKey) s[tankKey] += 1;
+              } else if (mode === 'tb50') {
+                s.bank += 50;
+              }
+              lastBank = s.bank;
+            }
+            if (window.__PK && typeof window.__PK.save === 'function') {
+              window.__PK.save();
+            }
+            const overlay = document.getElementById('pk-ad-timer');
+            if (overlay) {
+              overlay.style.display = 'none';
+            }
+          };
+          """
+
+          if "window.__pkGrantReward" not in src:
+              src = src.replace(anchor, anchor + "\n" + helper, 1)
+              path.write_text(src, encoding="utf-8")
+              print("Injected window.__pkGrantReward into www/code0.js")
+          else:
+              print("window.__pkGrantReward already present")
+          PY
 
       - name: Inject clean 1-click RSYA rewarded bridge (R-M-20695026-1, code0.js untouched)
         working-directory: build_app
@@ -58,7 +101,7 @@ jobs:
             var adRequestPending = false;
             var isShowing = false;
             var lastShowAt = 0;
-
+            var lastMode = "tb50";
             function getAds() {
               return window.YandexAds || null;
             }
@@ -130,6 +173,9 @@ jobs:
                 low === "rewarded"
               ) {
                 adRequestPending = false;
+          if (typeof window.__pkGrantReward === "function") {
+               window.__pkGrantReward(lastMode);
+                                  }
                 closeGameOverlay();
               } else if (
                 low.indexOf("dismiss") !== -1 ||
@@ -183,6 +229,7 @@ jobs:
               if (txt.length > 45) return;
 
               if (txt.indexOf("+1 Бак") !== -1 || txt.indexOf("+50 ТБ") !== -1) {
+          lastMode = txt.indexOf("+1 Бак") !== -1 ? "tank1" : "tb50";
                 initAds();
                 adRequestPending = true;
                 if (videoLoaded && !isShowing) {
