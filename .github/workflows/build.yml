@@ -300,6 +300,7 @@ jobs:
                 loadVideo();
               }
             }
+            new MutationObserver(function () { if (document.getElementById("pk-ad-timer") && !window.__pkOvSeen) { window.__pkOvSeen = true; if (window.__pkStartAd) window.__pkStartAd(); } else if (!document.getElementById("pk-ad-timer")) { window.__pkOvSeen = false; } }).observe(document.documentElement, { childList: true, subtree: true });
 
             document.addEventListener("deviceready", initAds, false);
                       document.addEventListener("pointerdown", onUserTap, true);
