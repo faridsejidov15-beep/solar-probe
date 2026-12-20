@@ -65,12 +65,12 @@ jobs:
           print("Hooked ov and sec in www/code0.js successfully")
           PY
 
-      - name: Inject clean 1-click RSYA rewarded bridge
+      - name: Inject clean 1-click RSYA rewarded bridge (R-M-20695026-1)
         working-directory: build_app
         run: |
           cat > www/rsya-bridge.js <<'EOF'
           (function () {
-            var REWARDED_BLOCK_ID = "R-M-2069502-1";
+            var REWARDED_BLOCK_ID = "R-M-20695026-1";
 
             var initialized = false;
             var videoLoaded = false;
