@@ -33,113 +33,36 @@ jobs:
           unzip -o "game (9).zip" -d build_app
           rm -rf build_app/platforms build_app/plugins
 
-      - name: Patch reward branch and overlay closer in code0.js
+      - name: Hook native ad timer in code0.js
         working-directory: build_app
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          import re
 
           path = Path("www/code0.js")
           src = path.read_text(encoding="utf-8")
 
-          idx = src.find("pk-ad-timer")
-          print("=== CODE0 AROUND pk-ad-timer ===")
-          print(src[max(0, idx - 500): idx + 1500] if idx != -1 else "pk-ad-timer NOT FOUND")
+          target_append = "document.body.appendChild(ov);"
+          target_sec = "let sec = 30;"
 
-          hide_helper = """
-          window.__pkHideAdOverlay = function () {
-            var timerEl = document.getElementById('pk-ad-timer');
-            if (timerEl) {
-              var tBox = timerEl;
-              while (tBox.parentElement && tBox.parentElement !== document.body) {
-                tBox = tBox.parentElement;
-              }
-              tBox.style.setProperty('display', 'none', 'important');
-              tBox.style.setProperty('visibility', 'hidden', 'important');
-              tBox.style.setProperty('pointer-events', 'none', 'important');
-            }
-            var nodes = document.querySelectorAll('div, section, aside');
-            for (var i = 0; i < nodes.length; i++) {
-              var el = nodes[i];
-              var t = el.textContent || '';
-              if (t.indexOf('РЕКЛАМНЫЙ КАНАЛ ЦУПА') !== -1 || t.indexOf('Связь со спутником') !== -1) {
-                var box = el;
-                while (box.parentElement && box.parentElement !== document.body) {
-                  box = box.parentElement;
-                }
-                var btns = box.querySelectorAll('button');
-                for (var j = 0; j < btns.length; j++) {
-                  btns[j].disabled = false;
-                  try { btns[j].click(); } catch (e) {}
-                }
-                box.style.setProperty('display', 'none', 'important');
-                box.style.setProperty('visibility', 'hidden', 'important');
-                box.style.setProperty('pointer-events', 'none', 'important');
-              }
-            }
-          };
-          """
-
-          # Оборачиваем родной блок начисления в той же области видимости, где живут s, mode и lastBank
-          pattern = re.compile(
-              r"(if\s*\(\s*mode\s*===\s*['\"]tank1['\"]\s*\).*?lastBank\s*=\s*s\.bank\s*;)",
-              re.S,
-          )
-          match = pattern.search(src)
-          print("=== NATIVE REWARD BLOCK MATCHED ===", bool(match))
-
-          if match:
-              native_block = match.group(1)
-              wrapped = (
-                  "const __pkApplyReward = function (rewardMode) {\n"
-                  "  const mode = rewardMode;\n"
-                  + native_block
-                  + "\n"
-                  "  if (window.__PK && typeof window.__PK.save === 'function') {\n"
-                  "    try { window.__PK.save(); } catch (e) {}\n"
-                  "  }\n"
-                  "  if (typeof window.__pkHideAdOverlay === 'function') {\n"
-                  "    window.__pkHideAdOverlay();\n"
-                  "    setTimeout(window.__pkHideAdOverlay, 120);\n"
-                  "  }\n"
-                  "};\n"
-                  "window.__pkGrantReward = __pkApplyReward;\n"
-                  "__pkApplyReward(mode);"
+          if target_append not in src or target_sec not in src:
+              raise SystemExit(
+                  f"Targets missing: append={target_append in src}, sec={target_sec in src}"
               )
-              src = src[: match.start()] + wrapped + src[match.end() :]
-          else:
-              fallback = """
-              window.__pkGrantReward = function (mode) {
-                if (typeof s !== 'undefined' && s) {
-                  if (mode === 'tank1') {
-                    var tk = ['fu', 'fuel', 'tanks', 'bak'].find(function (k) { return typeof s[k] === 'number'; });
-                    if (tk) s[tk] += 1;
-                  } else if (mode === 'tb50') {
-                    s.bank += 50;
-                  }
-                  if (typeof lastBank !== 'undefined') lastBank = s.bank;
-                }
-                if (window.__PK && typeof window.__PK.save === 'function') {
-                  try { window.__PK.save(); } catch (e) {}
-                }
-                if (typeof window.__pkHideAdOverlay === 'function') {
-                  window.__pkHideAdOverlay();
-                  setTimeout(window.__pkHideAdOverlay, 120);
-                }
-              };
-              """
-              anchor = "lastBank = s.bank;"
-              if anchor in src:
-                  src = src.replace(anchor, anchor + "\n" + fallback, 1)
-              else:
-                  src = fallback + "\n" + src
 
-          if "window.__pkHideAdOverlay" not in src:
-              src = hide_helper + "\n" + src
+          src = src.replace(
+              target_append,
+              "document.body.appendChild(ov);\nwindow.__pkActiveOverlay = ov;",
+              1,
+          )
+          src = src.replace(
+              target_sec,
+              "let sec = 30;\nwindow.__pkForceFinishAd = function () { sec = 1; };",
+              1,
+          )
 
           path.write_text(src, encoding="utf-8")
-          print("Patched www/code0.js successfully")
+          print("Hooked ov and sec in www/code0.js successfully")
           PY
 
       - name: Inject clean 1-click RSYA rewarded bridge
@@ -155,31 +78,21 @@ jobs:
             var isShowing = false;
             var rewardGrantedForShow = false;
             var lastShowAt = 0;
-            var lastMode = "tb50";
 
             function getAds() {
               return window.YandexAds || null;
             }
 
-            function closeGameOverlay() {
-              if (typeof window.__pkHideAdOverlay === "function") {
-                window.__pkHideAdOverlay();
-                setTimeout(window.__pkHideAdOverlay, 120);
+            function finishNativeGameAd() {
+              if (typeof window.__pkForceFinishAd === "function") {
+                try { window.__pkForceFinishAd(); } catch (e) {}
               }
-              var timerEl = document.getElementById("pk-ad-timer");
-              if (timerEl) {
-                timerEl.textContent = "0 сек";
-                var node = timerEl.parentElement;
-                while (node && node !== document.body) {
-                  var btn = node.querySelector("button");
-                  if (btn) {
-                    btn.disabled = false;
-                    try { btn.click(); } catch (e) {}
-                    break;
-                  }
-                  node = node.parentElement;
+              setTimeout(function () {
+                if (window.__pkActiveOverlay && window.__pkActiveOverlay.parentNode) {
+                  try { window.__pkActiveOverlay.remove(); } catch (e) {}
+                  window.__pkActiveOverlay = null;
                 }
-              }
+              }, 1300);
             }
 
             function loadVideo() {
@@ -231,17 +144,14 @@ jobs:
                 if (low.indexOf("loaded") === -1 && low.indexOf("dismiss") === -1 && low.indexOf("close") === -1 && !rewardGrantedForShow) {
                   rewardGrantedForShow = true;
                   adRequestPending = false;
-                  if (typeof window.__pkGrantReward === "function") {
-                    try { window.__pkGrantReward(lastMode); } catch (e) {}
-                  }
-                  closeGameOverlay();
+                  finishNativeGameAd();
                 }
               } else if (low.indexOf("dismiss") !== -1 || low.indexOf("close") !== -1) {
                 isShowing = false;
                 adRequestPending = false;
                 videoLoaded = false;
                 if (rewardGrantedForShow) {
-                  closeGameOverlay();
+                  finishNativeGameAd();
                 }
                 setTimeout(loadVideo, 300);
               }
@@ -284,7 +194,6 @@ jobs:
               if (!el) return;
               var txt = (el.innerText || el.textContent || "").trim();
               if (txt.indexOf("+1 Бак") !== -1 || txt.indexOf("+50 ТБ") !== -1) {
-                lastMode = txt.indexOf("+1 Бак") !== -1 ? "tank1" : "tb50";
                 initAds();
                 adRequestPending = true;
                 if (videoLoaded && !isShowing) {
