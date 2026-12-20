@@ -33,17 +33,119 @@ jobs:
           unzip -o "game (9).zip" -d build_app
           rm -rf build_app/platforms build_app/plugins build_app/node_modules build_app/package-lock.json
 
-      - name: Inspect game ad handler
+      - name: Inject RSYA rewarded bridge (R-M-20695026-1) without touching code0.js
         working-directory: build_app
         run: |
+          cat > www/rsya-bridge.js <<'EOF'
+          (function () {
+            var REWARDED_BLOCK_ID = "R-M-20695026-1";
+            var initialized = false;
+            var videoLoaded = false;
+            var waitingToShow = false;
+            var showing = false;
+            var activeTimerEl = null;
+
+            function getAds() {
+              return window.YandexAds || null;
+            }
+
+            function loadVideo() {
+              var ads = getAds();
+              if (!ads || typeof ads.loadRewardedVideo !== "function") return;
+              try {
+                ads.loadRewardedVideo();
+              } catch (e) {}
+            }
+
+            function showVideo() {
+              var ads = getAds();
+              if (!ads || showing || typeof ads.showRewardedVideo !== "function") return;
+              showing = true;
+              waitingToShow = false;
+              try {
+                ads.showRewardedVideo();
+              } catch (e) {
+                showing = false;
+              }
+            }
+
+            function initAds() {
+              var ads = getAds();
+              if (!ads || initialized) return;
+              initialized = true;
+
+              window.addEventListener("rewardedVideoLoaded", function () {
+                videoLoaded = true;
+                if (waitingToShow) {
+                  showVideo();
+                }
+              });
+
+              window.addEventListener("rewardedVideoFailedToLoad", function () {
+                videoLoaded = false;
+                showing = false;
+                if (waitingToShow) {
+                  waitingToShow = false;
+                  setTimeout(loadVideo, 3000);
+                }
+              });
+
+              window.addEventListener("rewardedVideoRewarded", function () {
+                if (activeTimerEl) {
+                  activeTimerEl.textContent = "0 сек";
+                }
+              });
+
+              window.addEventListener("rewardedVideoClosed", function () {
+                showing = false;
+                videoLoaded = false;
+                activeTimerEl = null;
+                loadVideo();
+              });
+
+              try {
+                var p = ads.init({ rewardedBlockId: REWARDED_BLOCK_ID });
+                if (p && typeof p.then === "function") {
+                  p.then(loadVideo, loadVideo);
+                } else {
+                  loadVideo();
+                }
+              } catch (e) {
+                loadVideo();
+              }
+            }
+
+            document.addEventListener("deviceready", initAds, false);
+
+            var observer = new MutationObserver(function () {
+              var timerEl = document.getElementById("pk-ad-timer");
+              if (timerEl && timerEl !== activeTimerEl) {
+                activeTimerEl = timerEl;
+                initAds();
+                if (videoLoaded) {
+                  showVideo();
+                } else {
+                  waitingToShow = true;
+                  loadVideo();
+                }
+              } else if (!timerEl) {
+                activeTimerEl = null;
+              }
+            });
+
+            if (document.documentElement) {
+              observer.observe(document.documentElement, { childList: true, subtree: true });
+            }
+          })();
+          EOF
           python3 - <<'PY'
           import pathlib
-          for p in pathlib.Path("www").rglob("*.js"):
-              txt = p.read_text(encoding="utf-8", errors="ignore")
-              idx = txt.find("Связь со спутником")
-              if idx != -1:
-                  print("=== FILE:", p, "===")
-                  print(txt[max(0, idx - 600): idx + 1200])
+          index = pathlib.Path("www/index.html")
+          html = index.read_text(encoding="utf-8")
+          tag = '<script src="rsya-bridge.js"></script>'
+          if tag not in html:
+              html = html.replace("</body>", f"    {tag}\n</body>")
+              index.write_text(html, encoding="utf-8")
           PY
 
       - name: Install Cordova, Yandex Ads plugin and Android platform
@@ -52,5 +154,57 @@ jobs:
           npm install -g cordova@latest
           cordova plugin add cordova-plugin-yandex-ads --save
           cordova platform add android@15 --save
-          echo "=== yandexads.js ==="
-          cat plugins/cordova-plugin-yandex-ads/www/yandexads.js
+
+      - name: Prepare signing keystore
+        working-directory: build_app
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > release.keystore
+            KS_PASS="$KEYSTORE_PASSWORD"
+            ALIAS="$KEY_ALIAS"
+            K_PASS="$KEY_PASSWORD"
+          else
+            KS_PASS="SolarProbeTemp2026"
+            ALIAS="solarprobe"
+            K_PASS="SolarProbeTemp2026"
+            keytool -genkeypair -v \
+              -keystore release.keystore \
+              -alias "$ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$KS_PASS" -keypass "$K_PASS" \
+              -dname "CN=Farid Seyidov, O=SeyidovGames, C=RU"
+          fi
+          cat > build.json <<EOF
+          {
+            "android": {
+              "release": {
+                "keystore": "release.keystore",
+                "storePassword": "$KS_PASS",
+                "alias": "$ALIAS",
+                "password": "$K_PASS",
+                "keystoreType": "jks"
+              }
+            }
+          }
+          EOF
+
+      - name: Build release APK and AAB
+        working-directory: build_app
+        run: |
+          cordova build android --release --buildConfig=build.json -- --packageType=apk
+          cordova build android --release --buildConfig=build.json -- --packageType=bundle
+          mkdir -p out_release
+          cp platforms/android/app/build/outputs/apk/release/*.apk out_release/SolarProbe-RSYA-1.0.2.apk
+          cp platforms/android/app/build/outputs/bundle/release/*.aab out_release/SolarProbe-RSYA-1.0.2.aab
+          cp release.keystore out_release/release.keystore
+
+      - name: Upload RuStore artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: solar-probe-rsya-final
+          path: build_app/out_release/*
