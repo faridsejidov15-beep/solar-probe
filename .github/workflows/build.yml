@@ -122,3 +122,257 @@ jobs:
               setTimeout(function () {
                 if (window.__pkActiveOverlay && window.__pkActiveOverlay.parentNode) {
                   try { window.__
+                  try { window.__pkActiveOverlay.remove(); } catch (e) {}
+                  window.__pkActiveOverlay = null;
+                }
+              }, 1300);
+            }
+
+            function loadVideo() {
+              var ads = getAds();
+              if (!ads || !initialized || videoLoaded) return;
+              if (videoLoading && Date.now() - loadStartedAt < 8000) return;
+              videoLoading = true;
+              loadStartedAt = Date.now();
+              setStatus("loadRewardedVideo...");
+              try {
+                var p = ads.loadRewardedVideo({});
+                if (p && typeof p.catch === "function") {
+                  p.catch(function (err) {
+                    videoLoading = false;
+                    setStatus("load err: " + fmt(err));
+                  });
+                }
+              } catch (e) {
+                videoLoading = false;
+                setStatus("load exc: " + fmt(e));
+              }
+            }
+
+            function triggerShowOnce() {
+              var ads = getAds();
+              if (!ads || isShowing) return;
+              if (Date.now() - lastShowAt < 1000) return;
+              adRequestPending = false;
+              videoLoaded = false;
+              videoLoading = false;
+              isShowing = true;
+              rewardGrantedForShow = false;
+              lastShowAt = Date.now();
+              setStatus("showRewardedVideo...");
+              try {
+                var p = ads.showRewardedVideo({});
+                if (p && typeof p.catch === "function") {
+                  p.catch(function (err) {
+                    isShowing = false;
+                    setStatus("show err: " + fmt(err));
+                    setTimeout(loadVideo, 300);
+                  });
+                }
+              } catch (e) {
+                isShowing = false;
+                setStatus("show exc: " + fmt(e));
+                setTimeout(loadVideo, 300);
+              }
+            }
+
+            function handleAdEvent(type, data) {
+              var low = String(type || "").toLowerCase();
+              setStatus("ev: " + type + (data ? " " + fmt(data) : ""));
+              if (low.indexOf("didload") !== -1 || low === "rewardedloaded") {
+                videoLoading = false;
+                videoLoaded = true;
+                if (adRequestPending && !isShowing) triggerShowOnce();
+              } else if (low.indexOf("fail") !== -1) {
+                videoLoading = false;
+                videoLoaded = false;
+                adRequestPending = false;
+                isShowing = false;
+                pendingFlightTankTarget = null;
+                setTimeout(loadVideo, 1500);
+              } else if (low.indexOf("didreward") !== -1 || low.indexOf("earn") !== -1) {
+                if (!rewardGrantedForShow) {
+                  rewardGrantedForShow = true;
+                  adRequestPending = false;
+                  finishNativeGameAd();
+                }
+              } else if (low.indexOf("dismiss") !== -1 || low.indexOf("close") !== -1) {
+                isShowing = false;
+                adRequestPending = false;
+                videoLoaded = false;
+                videoLoading = false;
+                if (rewardGrantedForShow) finishNativeGameAd();
+                else pendingFlightTankTarget = null;
+                setTimeout(loadVideo, 300);
+              }
+            }
+            if (window.cordova) {
+              if (typeof window.cordova.fireWindowEvent === "function") {
+                var origFireWin = window.cordova.fireWindowEvent;
+                window.cordova.fireWindowEvent = function (type, data) {
+                  if (String(type || "").toLowerCase().indexOf("reward") !== -1) {
+                    handleAdEvent(type, data);
+                  }
+                  return origFireWin.apply(this, arguments);
+                };
+              }
+              if (typeof window.cordova.fireDocumentEvent === "function") {
+                var origFireDoc = window.cordova.fireDocumentEvent;
+                window.cordova.fireDocumentEvent = function (type, data) {
+                  if (String(type || "").toLowerCase().indexOf("reward") !== -1) {
+                    handleAdEvent(type, data);
+                  }
+                  return origFireDoc.apply(this, arguments);
+                };
+              }
+            }
+
+            function initAds() {
+              var ads = getAds();
+              if (!ads) {
+                setStatus("window.YandexAds = NULL");
+                return;
+              }
+              if (initialized || initializing) return;
+              initializing = true;
+              setStatus("init " + REWARDED_BLOCK_ID + "...");
+              try {
+                var p = ads.init({ rewardedBlockId: REWARDED_BLOCK_ID });
+                if (p && typeof p.then === "function") {
+                  p.then(function () {
+                    initialized = true;
+                    initializing = false;
+                    setStatus("init ok");
+                    loadVideo();
+                  }).catch(function (err) {
+                    initializing = false;
+                    setStatus("init err: " + fmt(err));
+                  });
+                } else {
+                  initialized = true;
+                  initializing = false;
+                  setStatus("init sync ok");
+                  loadVideo();
+                }
+              } catch (e) {
+                initializing = false;
+                setStatus("init exc: " + fmt(e));
+              }
+            }
+
+            function findAdButton(target) {
+              var node = target;
+              var depth = 0;
+              while (node && node !== document.body && depth < 5) {
+                var txt = (node.innerText || node.textContent || "").replace(/\s+/g, " ").trim();
+                if (txt.length <= 40 && (txt.indexOf("+1 Бак") !== -1 || txt.indexOf("+50 ТБ") !== -1 || txt.indexOf("+Бак") !== -1)) {
+                  return { el: node, txt: txt };
+                }
+                node = node.parentElement;
+                depth += 1;
+              }
+              return null;
+            }
+
+            function onUserTap(ev) {
+              if (allowFlightTankBypass) return;
+              var found = findAdButton(ev.target);
+              if (!found) return;
+
+              var isFlightTank = found.txt.indexOf("+Бак") !== -1 && found.txt.indexOf("+1 Бак") === -1;
+              setStatus("tap: " + found.txt + " loaded=" + videoLoaded + " init=" + initialized);
+
+              if (isFlightTank) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                pendingFlightTankTarget = ev.target || found.el;
+              } else {
+                pendingFlightTankTarget = null;
+              }
+
+              adRequestPending = true;
+              if (!initialized) {
+                initAds();
+              } else if (videoLoaded && !isShowing) {
+                triggerShowOnce();
+              } else {
+                loadVideo();
+              }
+            }
+
+            document.addEventListener("deviceready", initAds, false);
+            document.addEventListener("click", onUserTap, true);
+          })();
+          EOF
+          node --check www/rsya-bridge.js
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          index = Path("www/index.html")
+          html = index.read_text(encoding="utf-8")
+          tag = '<script src="rsya-bridge.js"></script>'
+          if "rsya-bridge.js" not in html:
+              if re.search(r"</body\s*>", html, re.I):
+                  html = re.sub(r"(</body\s*>)", f"  {tag}\n\\1", html, count=1, flags=re.I)
+              else:
+                  html = html + f"\n{tag}\n"
+              index.write_text(html, encoding="utf-8")
+          PY
+
+      - name: Install Yandex Ads Cordova plugin
+        working-directory: build_app
+        run: |
+          npm install -g cordova@latest
+          cordova plugin add cordova-plugin-yandex-ads || true
+          cordova platform add android
+
+      - name: Prepare signing keystore
+        working-directory: build_app
+        run: |
+          KEYSTORE_B64="${{ secrets.RUSTORE_KEYSTORE_BASE64 }}"
+          KEY_ALIAS="${{ secrets.RUSTORE_KEY_ALIAS }}"
+          KS_PASS="${{ secrets.RUSTORE_KEYSTORE_PASSWORD }}"
+          KEY_PASS="${{ secrets.RUSTORE_KEY_PASSWORD }}"
+
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > release.keystore
+          else
+            KS_PASS="SolarProbeTemp2026"
+            KEY_PASS="SolarProbeTemp2026"
+            KEY_ALIAS="solar"
+            keytool -genkeypair -v -keystore release.keystore \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$KS_PASS" -keypass "$KEY_PASS" \
+              -dname "CN=SolarProbe, OU=Dev, O=SolarProbe, L=Moscow, S=Moscow, C=RU"
+          fi
+
+          cat > build.json <<EOF
+          {
+            "android": {
+              "release": {
+                "keystore": "release.keystore",
+                "alias": "$KEY_ALIAS",
+                "password": "$KEY_PASS",
+                "storePassword": "$KS_PASS",
+                "keystoreType": "jks"
+              }
+            }
+          }
+          EOF
+
+      - name: Build release APK and AAB
+        working-directory: build_app
+        run: |
+          cordova build android --release --buildConfig=build.json -- --packageType=apk
+          cordova build android --release --buildConfig=build.json -- --packageType=bundle
+          mkdir -p out_release
+          cp platforms/android/app/build/outputs/apk/release/*.apk out_release/
+          cp platforms/android/app/build/outputs/bundle/release/*.aab out_release/
+
+      - name: Upload RuStore artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: solar-probe-rsya-final
+          path: build_app/out_release/*
