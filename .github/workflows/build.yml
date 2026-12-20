@@ -31,130 +31,174 @@ jobs:
           rm -rf build_app
           mkdir -p build_app
           unzip -o "game (9).zip" -d build_app
-          rm -rf build_app/platforms build_app/plugins build_app/node_modules build_app/package-lock.json
+          rm -rf build_app/platforms build_app/plugins
 
-      - name: Inspect ad reward branch in code0.js (read-only log)
-        working-directory: build_app
-        run: |
-          python3 - <<'PY'
-          import pathlib
-          for p in pathlib.Path("www").rglob("*.js"):
-              txt = p.read_text(encoding="utf-8", errors="ignore")
-              idx = txt.find("tank1")
-              if idx != -1:
-                  print("=== FILE:", p, "===")
-                  print(txt[max(0, idx - 300): idx + 1500])
-          PY
-      - name: Add window.__pkGrantReward
+      - name: Patch reward branch and overlay closer in code0.js
         working-directory: build_app
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import re
 
           path = Path("www/code0.js")
           src = path.read_text(encoding="utf-8")
 
-          anchor = "lastBank = s.bank;"
-          if anchor not in src:
-              raise SystemExit(f"Anchor not found in {path}: {anchor}")
+          idx = src.find("pk-ad-timer")
+          print("=== CODE0 AROUND pk-ad-timer ===")
+          print(src[max(0, idx - 500): idx + 1500] if idx != -1 else "pk-ad-timer NOT FOUND")
 
-          helper = """
-          window.__pkGrantReward = function (mode) {
-            if (typeof s !== 'undefined' && s) {
-              if (mode === 'tank1') {
-                const tankKey = ['fu', 'fuel', 'tanks', 'bak'].find(function (k) {
-                  return typeof s[k] === 'number';
-                });
-                if (tankKey) s[tankKey] += 1;
-              } else if (mode === 'tb50') {
-                s.bank += 50;
-              }
-              lastBank = s.bank;
-            }
-            if (window.__PK && typeof window.__PK.save === 'function') {
-              window.__PK.save();
-            }
-            const timerEl = document.getElementById('pk-ad-timer');
+          hide_helper = """
+          window.__pkHideAdOverlay = function () {
+            var timerEl = document.getElementById('pk-ad-timer');
             if (timerEl) {
-              let box = timerEl;
-              while (box.parentElement && box.parentElement !== document.body) {
-                const parent = box.parentElement;
-                const style = window.getComputedStyle(parent);
-                const txt = parent.innerText || '';
-                box = parent;
-                if (style.position === 'fixed' || txt.indexOf('РЕКЛАМНЫЙ КАНАЛ') !== -1) {
-                  break;
+              var tBox = timerEl;
+              while (tBox.parentElement && tBox.parentElement !== document.body) {
+                tBox = tBox.parentElement;
+              }
+              tBox.style.setProperty('display', 'none', 'important');
+              tBox.style.setProperty('visibility', 'hidden', 'important');
+              tBox.style.setProperty('pointer-events', 'none', 'important');
+            }
+            var nodes = document.querySelectorAll('div, section, aside');
+            for (var i = 0; i < nodes.length; i++) {
+              var el = nodes[i];
+              var t = el.textContent || '';
+              if (t.indexOf('РЕКЛАМНЫЙ КАНАЛ ЦУПА') !== -1 || t.indexOf('Связь со спутником') !== -1) {
+                var box = el;
+                while (box.parentElement && box.parentElement !== document.body) {
+                  box = box.parentElement;
                 }
+                var btns = box.querySelectorAll('button');
+                for (var j = 0; j < btns.length; j++) {
+                  btns[j].disabled = false;
+                  try { btns[j].click(); } catch (e) {}
+                }
+                box.style.setProperty('display', 'none', 'important');
+                box.style.setProperty('visibility', 'hidden', 'important');
+                box.style.setProperty('pointer-events', 'none', 'important');
               }
-              const btn = box.querySelector('button');
-              if (btn) {
-                btn.disabled = false;
-                try { btn.click(); } catch (e) {}
-              }
-              box.style.display = 'none';
-              box.style.pointerEvents = 'none';
             }
           };
           """
 
-          if "window.__pkGrantReward" not in src:
-              src = src.replace(anchor, anchor + "\n" + helper, 1)
-              path.write_text(src, encoding="utf-8")
-              print("Injected window.__pkGrantReward into www/code0.js")
+          # Оборачиваем родной блок начисления в той же области видимости, где живут s, mode и lastBank
+          pattern = re.compile(
+              r"(if\s*\(\s*mode\s*===\s*['\"]tank1['\"]\s*\).*?lastBank\s*=\s*s\.bank\s*;)",
+              re.S,
+          )
+          match = pattern.search(src)
+          print("=== NATIVE REWARD BLOCK MATCHED ===", bool(match))
+
+          if match:
+              native_block = match.group(1)
+              wrapped = (
+                  "const __pkApplyReward = function (rewardMode) {\n"
+                  "  const mode = rewardMode;\n"
+                  + native_block
+                  + "\n"
+                  "  if (window.__PK && typeof window.__PK.save === 'function') {\n"
+                  "    try { window.__PK.save(); } catch (e) {}\n"
+                  "  }\n"
+                  "  if (typeof window.__pkHideAdOverlay === 'function') {\n"
+                  "    window.__pkHideAdOverlay();\n"
+                  "    setTimeout(window.__pkHideAdOverlay, 120);\n"
+                  "  }\n"
+                  "};\n"
+                  "window.__pkGrantReward = __pkApplyReward;\n"
+                  "__pkApplyReward(mode);"
+              )
+              src = src[: match.start()] + wrapped + src[match.end() :]
           else:
-              print("window.__pkGrantReward already present")
+              fallback = """
+              window.__pkGrantReward = function (mode) {
+                if (typeof s !== 'undefined' && s) {
+                  if (mode === 'tank1') {
+                    var tk = ['fu', 'fuel', 'tanks', 'bak'].find(function (k) { return typeof s[k] === 'number'; });
+                    if (tk) s[tk] += 1;
+                  } else if (mode === 'tb50') {
+                    s.bank += 50;
+                  }
+                  if (typeof lastBank !== 'undefined') lastBank = s.bank;
+                }
+                if (window.__PK && typeof window.__PK.save === 'function') {
+                  try { window.__PK.save(); } catch (e) {}
+                }
+                if (typeof window.__pkHideAdOverlay === 'function') {
+                  window.__pkHideAdOverlay();
+                  setTimeout(window.__pkHideAdOverlay, 120);
+                }
+              };
+              """
+              anchor = "lastBank = s.bank;"
+              if anchor in src:
+                  src = src.replace(anchor, anchor + "\n" + fallback, 1)
+              else:
+                  src = fallback + "\n" + src
+
+          if "window.__pkHideAdOverlay" not in src:
+              src = hide_helper + "\n" + src
+
+          path.write_text(src, encoding="utf-8")
+          print("Patched www/code0.js successfully")
           PY
 
-
-      - name: Inject clean 1-click RSYA rewarded bridge (R-M-20695026-1, code0.js untouched)
+      - name: Inject clean 1-click RSYA rewarded bridge
         working-directory: build_app
         run: |
           cat > www/rsya-bridge.js <<'EOF'
           (function () {
-            var REWARDED_BLOCK_ID = "R-M-20695026-1";
+            var REWARDED_BLOCK_ID = "R-M-2069502-1";
 
             var initialized = false;
             var videoLoaded = false;
             var adRequestPending = false;
             var isShowing = false;
+            var rewardGrantedForShow = false;
             var lastShowAt = 0;
             var lastMode = "tb50";
+
             function getAds() {
               return window.YandexAds || null;
             }
 
             function closeGameOverlay() {
+              if (typeof window.__pkHideAdOverlay === "function") {
+                window.__pkHideAdOverlay();
+                setTimeout(window.__pkHideAdOverlay, 120);
+              }
               var timerEl = document.getElementById("pk-ad-timer");
-              if (!timerEl) return;
-              timerEl.textContent = "0 сек";
-              var node = timerEl.parentElement;
-              while (node && node !== document.body) {
-                var btn = node.querySelector("button");
-                if (btn) {
-                  btn.disabled = false;
-                  try { btn.click(); } catch (e) {}
-                  break;
+              if (timerEl) {
+                timerEl.textContent = "0 сек";
+                var node = timerEl.parentElement;
+                while (node && node !== document.body) {
+                  var btn = node.querySelector("button");
+                  if (btn) {
+                    btn.disabled = false;
+                    try { btn.click(); } catch (e) {}
+                    break;
+                  }
+                  node = node.parentElement;
                 }
-                node = node.parentElement;
               }
             }
 
             function loadVideo() {
               var ads = getAds();
-              if (!ads || videoLoaded || isShowing || typeof ads.loadRewardedVideo !== "function") return;
+              if (!ads || videoLoaded) return;
               try {
-                ads.loadRewardedVideo();
+                ads.loadRewardedVideo({ blockId: REWARDED_BLOCK_ID });
               } catch (e) {}
             }
 
             function triggerShowOnce() {
               var ads = getAds();
-              if (!ads || !adRequestPending || isShowing || !videoLoaded) return;
-              if (Date.now() - lastShowAt < 4000) return;
+              if (!ads || isShowing) return;
+              if (Date.now() - lastShowAt < 1200) return;
 
               adRequestPending = false;
               videoLoaded = false;
               isShowing = true;
+              rewardGrantedForShow = false;
               lastShowAt = Date.now();
 
               try {
@@ -162,64 +206,61 @@ jobs:
                 if (p && typeof p.catch === "function") {
                   p.catch(function () {
                     isShowing = false;
-                    setTimeout(loadVideo, 3000);
+                    setTimeout(loadVideo, 300);
                   });
                 }
               } catch (e) {
                 isShowing = false;
-                setTimeout(loadVideo, 3000);
+                setTimeout(loadVideo, 300);
               }
             }
 
             function handleAdEvent(type) {
               var low = String(type || "").toLowerCase();
-              if (low.indexOf("reward") === -1) return;
-
-              if (low.indexOf("didload") !== -1 || low.indexOf("loaded") !== -1) {
+              if (low.indexOf("rewardedvideoloaded") !== -1 || low.indexOf("adloaded") !== -1) {
                 videoLoaded = true;
                 if (adRequestPending && !isShowing) {
                   triggerShowOnce();
                 }
-              } else if (low.indexOf("fail") !== -1) {
+              } else if (low.indexOf("failedtoload") !== -1 || low.indexOf("failedtoshow") !== -1) {
                 videoLoaded = false;
+                adRequestPending = false;
                 isShowing = false;
-                adRequestPending = false;
-              } else if (
-                low.indexOf("didreward") !== -1 ||
-                low.indexOf("earn") !== -1 ||
-                low === "rewarded"
-              ) {
-                adRequestPending = false;
-          if (typeof window.__pkGrantReward === "function") {
-               window.__pkGrantReward(lastMode);
-                                  }
-                closeGameOverlay();
-              } else if (
-                low.indexOf("dismiss") !== -1 ||
-                low.indexOf("close") !== -1 ||
-                low.indexOf("hide") !== -1
-              ) {
+                setTimeout(loadVideo, 1500);
+              } else if (low.indexOf("didreward") !== -1 || low.indexOf("earn") !== -1 || low.indexOf("rewarded") !== -1) {
+                if (low.indexOf("loaded") === -1 && low.indexOf("dismiss") === -1 && low.indexOf("close") === -1 && !rewardGrantedForShow) {
+                  rewardGrantedForShow = true;
+                  adRequestPending = false;
+                  if (typeof window.__pkGrantReward === "function") {
+                    try { window.__pkGrantReward(lastMode); } catch (e) {}
+                  }
+                  closeGameOverlay();
+                }
+              } else if (low.indexOf("dismiss") !== -1 || low.indexOf("close") !== -1) {
                 isShowing = false;
                 adRequestPending = false;
                 videoLoaded = false;
-                setTimeout(loadVideo, 3000);
+                if (rewardGrantedForShow) {
+                  closeGameOverlay();
+                }
+                setTimeout(loadVideo, 300);
               }
             }
 
-            var origWinDispatch = window.dispatchEvent.bind(window);
+            var origWinDispatch = window.dispatchEvent;
             window.dispatchEvent = function (ev) {
               try {
                 if (ev && ev.type) handleAdEvent(ev.type);
               } catch (e) {}
-              return origWinDispatch(ev);
+              return origWinDispatch.apply(this, arguments);
             };
 
-            var origDocDispatch = document.dispatchEvent.bind(document);
+            var origDocDispatch = document.dispatchEvent;
             document.dispatchEvent = function (ev) {
               try {
                 if (ev && ev.type) handleAdEvent(ev.type);
               } catch (e) {}
-              return origDocDispatch(ev);
+              return origDocDispatch.apply(this, arguments);
             };
 
             function initAds() {
@@ -229,7 +270,7 @@ jobs:
               try {
                 var p = ads.init({ rewardedBlockId: REWARDED_BLOCK_ID });
                 if (p && typeof p.then === "function") {
-                  p.then(loadVideo, loadVideo);
+                  p.then(loadVideo).catch(loadVideo);
                 } else {
                   loadVideo();
                 }
@@ -239,14 +280,11 @@ jobs:
             }
 
             function onUserTap(ev) {
-              if (!ev || !ev.isTrusted) return;
-              var el = ev.target && ev.target.closest ? ev.target.closest("button, [role='button'], div") : null;
+              var el = ev.target;
               if (!el) return;
               var txt = (el.innerText || el.textContent || "").trim();
-              if (txt.length > 45) return;
-
               if (txt.indexOf("+1 Бак") !== -1 || txt.indexOf("+50 ТБ") !== -1) {
-          lastMode = txt.indexOf("+1 Бак") !== -1 ? "tank1" : "tb50";
+                lastMode = txt.indexOf("+1 Бак") !== -1 ? "tank1" : "tb50";
                 initAds();
                 adRequestPending = true;
                 if (videoLoaded && !isShowing) {
@@ -257,59 +295,57 @@ jobs:
               }
             }
 
-            document.addEventListener("click", onUserTap, true);
             document.addEventListener("deviceready", initAds, false);
+            document.addEventListener("click", onUserTap, true);
           })();
           EOF
           python3 - <<'PY'
-          import pathlib
-          index = pathlib.Path("www/index.html")
+          from pathlib import Path
+
+          index = Path("www/index.html")
           html = index.read_text(encoding="utf-8")
           tag = '<script src="rsya-bridge.js"></script>'
           if tag not in html:
-              html = html.replace("</body>", f"    {tag}\n</body>")
+              html = html.replace("</body>", f"  {tag}\n</body>")
               index.write_text(html, encoding="utf-8")
           PY
 
-      - name: Install Cordova, Yandex Ads plugin and Android platform
+      - name: Install Yandex Ads Cordova plugin
         working-directory: build_app
         run: |
           npm install -g cordova@latest
-          cordova plugin add cordova-plugin-yandex-ads --save
-          cordova platform add android@15 --save
+          cordova plugin add cordova-plugin-yandex-ads || true
+          cordova platform add android
 
       - name: Prepare signing keystore
         working-directory: build_app
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > release.keystore
-            KS_PASS="$KEYSTORE_PASSWORD"
-            ALIAS="$KEY_ALIAS"
-            K_PASS="$KEY_PASSWORD"
+          KEYSTORE_B64="${{ secrets.RUSTORE_KEYSTORE_BASE64 }}"
+          KEY_ALIAS="${{ secrets.RUSTORE_KEY_ALIAS }}"
+          KS_PASS="${{ secrets.RUSTORE_KEYSTORE_PASSWORD }}"
+          KEY_PASS="${{ secrets.RUSTORE_KEY_PASSWORD }}"
+
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > release.keystore
           else
             KS_PASS="SolarProbeTemp2026"
-            ALIAS="solarprobe"
-            K_PASS="SolarProbeTemp2026"
-            keytool -genkeypair -v \
-              -keystore release.keystore \
-              -alias "$ALIAS" \
+            KEY_PASS="SolarProbeTemp2026"
+            KEY_ALIAS="solar"
+            keytool -genkeypair -v -keystore release.keystore \
+              -alias "$KEY_ALIAS" \
               -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "$KS_PASS" -keypass "$K_PASS" \
-              -dname "CN=Farid Seyidov, O=SeyidovGames, C=RU"
+              -storepass "$KS_PASS" -keypass "$KEY_PASS" \
+              -dname "CN=SolarProbe, OU=Dev, O=SolarProbe, L=Moscow, S=Moscow, C=RU"
           fi
+
           cat > build.json <<EOF
           {
             "android": {
               "release": {
                 "keystore": "release.keystore",
+                "alias": "$KEY_ALIAS",
+                "password": "$KEY_PASS",
                 "storePassword": "$KS_PASS",
-                "alias": "$ALIAS",
-                "password": "$K_PASS",
                 "keystoreType": "jks"
               }
             }
@@ -322,9 +358,8 @@ jobs:
           cordova build android --release --buildConfig=build.json -- --packageType=apk
           cordova build android --release --buildConfig=build.json -- --packageType=bundle
           mkdir -p out_release
-          cp platforms/android/app/build/outputs/apk/release/*.apk out_release/SolarProbe-RSYA-1.0.2.apk
-          cp platforms/android/app/build/outputs/bundle/release/*.aab out_release/SolarProbe-RSYA-1.0.2.aab
-          cp release.keystore out_release/release.keystore
+          cp platforms/android/app/build/outputs/apk/release/*.apk out_release/
+          cp platforms/android/app/build/outputs/bundle/release/*.aab out_release/
 
       - name: Upload RuStore artifacts
         uses: actions/upload-artifact@v4
