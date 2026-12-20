@@ -34,6 +34,124 @@ jobs:
           rm -rf build_app/platforms build_app/plugins build_app/node_modules build_app/package-lock.json
           ls -la build_app
 
+      - name: Inject RSYA rewarded bridge (R-M-20695026-1)
+        working-directory: build_app
+        run: |
+          cat > www/rsya-bridge.js <<'EOF'
+          (function () {
+            var AD_UNIT_ID = "R-M-20695026-1";
+            var sdkReady = false;
+            var adLoaded = false;
+            var pendingRewardCallback = null;
+            var bypassNextClick = false;
+
+            function getAds() {
+              return window.YandexAds || (window.cordova && window.cordova.plugins && window.cordova.plugins.YandexAds) || null;
+            }
+
+            function loadRewarded() {
+              var ads = getAds();
+              if (!ads) return;
+              try {
+                if (typeof ads.loadRewardedAd === "function") {
+                  ads.loadRewardedAd(AD_UNIT_ID, function () { adLoaded = true; }, function () { adLoaded = false; });
+                } else if (typeof ads.loadRewarded === "function") {
+                  ads.loadRewarded({ adUnitId: AD_UNIT_ID });
+                }
+              } catch (e) {}
+            }
+
+            function initAds() {
+              var ads = getAds();
+              if (!ads || sdkReady) return;
+              sdkReady = true;
+              try {
+                if (typeof ads.init === "function") {
+                  ads.init({ debug: false });
+                }
+              } catch (e) {}
+              document.addEventListener("yandexads.rewarded.loaded", function () { adLoaded = true; });
+              document.addEventListener("yandexads.rewarded.rewarded", function () {
+                if (typeof pendingRewardCallback === "function") {
+                  var cb = pendingRewardCallback;
+                  pendingRewardCallback = null;
+                  cb();
+                }
+              });
+              document.addEventListener("yandexads.rewarded.dismissed", function () {
+                adLoaded = false;
+                loadRewarded();
+              });
+              loadRewarded();
+            }
+
+            window.showSolarProbeRewarded = function (onReward) {
+              var ads = getAds();
+              if (!ads) {
+                if (typeof onReward === "function") onReward();
+                return;
+              }
+              pendingRewardCallback = onReward;
+              try {
+                if (typeof ads.showRewardedAd === "function") {
+                  ads.showRewardedAd(
+                    function () {
+                      if (typeof pendingRewardCallback === "function") {
+                        var cb = pendingRewardCallback;
+                        pendingRewardCallback = null;
+                        cb();
+                      }
+                      loadRewarded();
+                    },
+                    function () {
+                      pendingRewardCallback = null;
+                      loadRewarded();
+                    }
+                  );
+                } else if (typeof ads.showRewarded === "function") {
+                  ads.showRewarded();
+                } else if (typeof onReward === "function") {
+                  pendingRewardCallback = null;
+                  onReward();
+                }
+              } catch (e) {
+                pendingRewardCallback = null;
+                loadRewarded();
+              }
+            };
+
+            document.addEventListener("deviceready", initAds, false);
+
+            document.addEventListener("click", function (ev) {
+              if (bypassNextClick) {
+                bypassNextClick = false;
+                return;
+              }
+              var btn = ev.target && ev.target.closest ? ev.target.closest("button, [role='button'], div") : null;
+              if (!btn) return;
+              var label = (btn.innerText || btn.textContent || "").trim();
+              if (label.indexOf("+1 Бак") !== -1 || label.indexOf("+50 ТБ") !== -1) {
+                if (!getAds()) return;
+                ev.preventDefault();
+                ev.stopPropagation();
+                window.showSolarProbeRewarded(function () {
+                  bypassNextClick = true;
+                  btn.click();
+                });
+              }
+            }, true);
+          })();
+          EOF
+          python3 - <<'PY'
+          import pathlib
+          index = pathlib.Path("www/index.html")
+          html = index.read_text(encoding="utf-8")
+          tag = '<script src="rsya-bridge.js"></script>'
+          if tag not in html:
+              html = html.replace("</body>", f"    {tag}\n</body>")
+              index.write_text(html, encoding="utf-8")
+          PY
+
       - name: Install Cordova, Yandex Ads plugin and Android platform
         working-directory: build_app
         run: |
@@ -41,6 +159,22 @@ jobs:
           cordova --version
           cordova plugin add cordova-plugin-yandex-ads --save
           cordova platform add android@15 --save
+
+      - name: Add Yandex Maven repository for SDK 8+
+        working-directory: build_app
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          repo_block = (
+              'maven { url = uri("https://ads.maven.yandex.net/") '
+              'content { includeGroup("com.yandex.android"); '
+              'includeGroupAndSubgroups("com.yandex.ads") } }'
+          )
+          for path in pathlib.Path("platforms/android").rglob("*.gradle*"):
+              text = path.read_text(encoding="utf-8")
+              if "mavenCentral()" in text and "ads.maven.yandex.net" not in text:
+                  path.write_text(text.replace("mavenCentral()", "mavenCentral()\n        " + repo_block, 1), encoding="utf-8")
+          PY
 
       - name: Prepare signing keystore
         working-directory: build_app
