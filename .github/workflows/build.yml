@@ -75,26 +75,15 @@ jobs:
                   "  try { if (ov && ov.parentNode) ov.remove(); } catch (e) {}\n"
                   "  window.__pkActiveOverlay = null;\n"
                   "  window.__pkSkipCutOnce = true;\n"
-                  "  var m = forcedMode || window.__pkLastAdMode || mode;\n"
+                  "  var m = String(forcedMode || window.__pkLastAdMode || mode || '');\n"
                   "  var pk = window.__PK || window.PK;\n"
-                  "  if (m === 'flight_tank') {\n"
-                  "    var hf = document.getElementById('hf');\n"
-                  "    var bfl = document.getElementById('bfl');\n"
-                  "    if (hf) hf.textContent = '100%';\n"
-                  "    if (bfl) bfl.style.width = '100%';\n"
+                  "  var isTank = m.indexOf('tank') !== -1;\n"
+                  "  if (isTank && pk && pk.save) {\n"
+                  "    var prevHyd = typeof pk.save.hyd === 'number' ? pk.save.hyd : 0;\n"
+                  "    try { grantReward(m); } catch (e) {}\n"
+                  "    if (pk.save.hyd <= prevHyd) pk.save.hyd = prevHyd + 1;\n"
+                  "    if (typeof pk.wSave === 'function') pk.wSave();\n"
                   "    window.__pkRefuelFlag = true;\n"
-                  "    if (pk && typeof pk.beep === 'function') pk.beep(640, 0.25);\n"
-                  "  } else if (m === 'tank') {\n"
-                  "    if (pk && pk.save) {\n"
-                  "      var prevHyd = typeof pk.save.hyd === 'number' ? pk.save.hyd : 0;\n"
-                  "      try { grantReward('tank'); } catch (e) {}\n"
-                  "      if (pk.save.hyd <= prevHyd) pk.save.hyd = prevHyd + 1;\n"
-                  "      if (typeof pk.wSave === 'function') pk.wSave();\n"
-                  "      var bh = document.getElementById('b-hyd');\n"
-                  "      if (bh) bh.textContent = '🛢 +Бак (' + pk.save.hyd + ')';\n"
-                  "    } else {\n"
-                  "      try { grantReward('tank'); } catch (e) {}\n"
-                  "    }\n"
                   "  } else {\n"
                   "    try { grantReward(m); } catch (e) {}\n"
                   "  }\n"
@@ -129,19 +118,23 @@ jobs:
             var isShowing = false;
             var rewardGrantedForShow = false;
             var pausedByAd = false;
-            var bypassPauseClick = false;
             var loadStartedAt = 0;
             var lastShowAt = 0;
-            var lastStatus = "v3-ready";
+            var lastStatus = "v4-ready";
 
-            function fmt(val) {
-              if (!val) return "";
-              if (typeof val === "string") return val;
-              try { return JSON.stringify(val); } catch (e) { return String(val); }
+            function injectHideFlightTankCss() {
+              if (!document.head || document.getElementById("pk-hide-flight-tank")) return;
+              var st = document.createElement("style");
+              st.id = "pk-hide-flight-tank";
+              st.textContent = "#b-hyd { display: none !important; visibility: hidden !important; pointer-events: none !important; }";
+              document.head.appendChild(st);
             }
+            setInterval(injectHideFlightTankCss, 300);
 
             function renderStatus() {
               if (!document.body) return;
+              var pk = window.__PK || window.PK;
+              var hydCount = pk && pk.save && typeof pk.save.hyd === "number" ? pk.save.hyd : "?";
               var el = document.getElementById("pk-rsya-status");
               if (!el) {
                 el = document.createElement("div");
@@ -149,7 +142,7 @@ jobs:
                 el.style.cssText = "position:fixed;left:6px;bottom:4px;z-index:2147483647;font-size:10px;line-height:1.2;color:#7dd3fc;background:rgba(2,6,23,0.75);padding:3px 6px;border-radius:5px;pointer-events:none;";
                 document.body.appendChild(el);
               }
-              el.textContent = "RSYA: " + lastStatus;
+              el.textContent = "RSYA: " + lastStatus + " | Баков: " + hydCount;
             }
 
             function setStatus(msg) {
@@ -157,30 +150,27 @@ jobs:
               renderStatus();
             }
 
-            setInterval(renderStatus, 500);
+            setInterval(renderStatus, 400);
 
             function getAds() {
               return window.YandexAds || null;
             }
 
             function findPauseButton() {
-              var nodes = document.querySelectorAll("button, [role='button'], [id]");
+              var nodes = document.querySelectorAll("button, [role='button']");
               for (var i = 0; i < nodes.length; i++) {
                 var txt = (nodes[i].innerText || nodes[i].textContent || "").replace(/\s+/g, " ").trim();
-                if (txt === "Пауза" || txt === "Продолжить" || txt === "Старт") {
-                  return { el: nodes[i], txt: txt };
-                }
+                if (txt.indexOf("Пауза") !== -1) return { el: nodes[i], state: "pause" };
+                if (txt.indexOf("Продолжить") !== -1 || txt === "Старт") return { el: nodes[i], state: "resume" };
               }
               return null;
             }
 
             function pauseGameForAd() {
               var p = findPauseButton();
-              if (p && p.txt === "Пауза") {
+              if (p && p.state === "pause") {
                 pausedByAd = true;
-                bypassPauseClick = true;
                 try { p.el.click(); } catch (e) {}
-                setTimeout(function () { bypassPauseClick = false; }, 80);
               }
             }
 
@@ -189,38 +179,20 @@ jobs:
               pausedByAd = false;
               setTimeout(function () {
                 var p = findPauseButton();
-                if (p && (p.txt === "Продолжить" || p.txt === "Старт")) {
-                  bypassPauseClick = true;
+                if (p && p.state === "resume") {
                   try { p.el.click(); } catch (e) {}
-                  setTimeout(function () { bypassPauseClick = false; }, 80);
                 }
-              }, 200);
+              }, 220);
             }
 
             function giveRewardNow(reason) {
               if (rewardGrantedForShow) return;
               rewardGrantedForShow = true;
               adRequestPending = false;
-              var mode = window.__pkLastAdMode || "tb";
+              var mode = window.__pkLastAdMode || "tb50";
               setStatus("ok:" + mode + "(" + reason + ")");
               if (typeof window.__pkGrantCurrentReward === "function") {
-                try { window.__pkGrantCurrentReward(mode); } catch (e) { setStatus("err:" + fmt(e)); }
-              } else {
-                var pk = window.__PK || window.PK;
-                if (pk && pk.save) {
-                  if (mode === "flight_tank") {
-                    var hf = document.getElementById("hf");
-                    var bfl = document.getElementById("bfl");
-                    if (hf) hf.textContent = "100%";
-                    if (bfl) bfl.style.width = "100%";
-                    window.__pkRefuelFlag = true;
-                  } else if (mode === "tank") {
-                    pk.save.hyd = (typeof pk.save.hyd === "number" ? pk.save.hyd : 0) + 1;
-                    if (typeof pk.wSave === "function") pk.wSave();
-                    var bh = document.getElementById("b-hyd");
-                    if (bh) bh.textContent = "🛢 +Бак (" + pk.save.hyd + ")";
-                  }
-                }
+                try { window.__pkGrantCurrentReward(mode); } catch (e) {}
               }
             }
 
@@ -233,14 +205,10 @@ jobs:
               try {
                 var p = ads.loadRewardedVideo({});
                 if (p && typeof p.catch === "function") {
-                  p.catch(function (err) {
-                    videoLoading = false;
-                    setStatus("load err: " + fmt(err));
-                  });
+                  p.catch(function () { videoLoading = false; });
                 }
               } catch (e) {
                 videoLoading = false;
-                setStatus("load exc: " + fmt(e));
               }
             }
 
@@ -255,23 +223,21 @@ jobs:
               rewardGrantedForShow = false;
               lastShowAt = Date.now();
               pauseGameForAd();
-              setStatus("show:" + (window.__pkLastAdMode || "tb"));
+              setStatus("show:" + (window.__pkLastAdMode || "tb50"));
               try {
                 var p = ads.showRewardedVideo({});
                 if (p && typeof p.then === "function") {
                   p.then(function (res) {
                     if (res && res.rewarded) giveRewardNow("promise");
-                  }).catch(function (err) {
+                  }).catch(function () {
                     isShowing = false;
                     resumeGameAfterAd();
-                    setStatus("show err: " + fmt(err));
                     setTimeout(loadVideo, 300);
                   });
                 }
               } catch (e) {
                 isShowing = false;
                 resumeGameAfterAd();
-                setStatus("show exc: " + fmt(e));
                 setTimeout(loadVideo, 300);
               }
             }
@@ -351,45 +317,23 @@ jobs:
               }
             }
 
-            function onCaptureTap(ev) {
-              if (bypassPauseClick) return;
+            function onMenuClick(ev) {
               var t = ev.target;
               if (!t) return;
               var el = t.closest ? t.closest("button, [id]") : t;
-              var id = el && el.id ? el.id : "";
               var txt = ((el && (el.innerText || el.textContent)) || "").replace(/\s+/g, " ").trim();
-
-              if (txt.indexOf("+1 Бак") !== -1 && ev.type === "click") {
-                window.__pkLastAdMode = "tank";
-                return;
-              }
-              if (txt.indexOf("+50 ТБ") !== -1 && ev.type === "click") {
-                window.__pkLastAdMode = "tb";
-                return;
-              }
-
-              if (id === "b-hyd" || (txt.indexOf("+Бак") !== -1 && txt.indexOf("+1 Бак") === -1)) {
-                ev.preventDefault();
-                ev.stopPropagation();
-                if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
-                if (ev.type !== "click") return;
-
-                var pk = window.__PK || window.PK;
-                if (!pk || !pk.save) return;
-                if (typeof pk.save.hyd !== "number" || pk.save.hyd < 0) pk.save.hyd = 0;
-                if (pk.save.hyd > 0) {
-                  pk.save.hyd -= 1;
-                  if (typeof pk.wSave === "function") pk.wSave();
-                  if (el) el.textContent = "🛢 +Бак (" + pk.save.hyd + ")";
-                  var hf = document.getElementById("hf");
-                  var bfl = document.getElementById("bfl");
-                  if (hf) hf.textContent = "100%";
-                  if (bfl) bfl.style.width = "100%";
-                  window.__pkRefuelFlag = true;
-                } else {
-                  window.__pkLastAdMode = "flight_tank";
-                  window.__pkStartAd();
-                }
+              if (txt.indexOf("+1 Бак") !== -1) {
+                window.__pkLastAdMode = "tank1";
+              } else if (txt.indexOf("+50 ТБ") !== -1) {
+                window.__pkLastAdMode = "tb50";
+              } else if (txt.indexOf("ЗАПУСК МИССИИ") !== -1) {
+                setTimeout(function () {
+                  var pk = window.__PK || window.PK;
+                  var bh = document.getElementById("b-hyd");
+                  if (pk && pk.save && pk.save.hyd > 0 && bh && typeof bh.onclick === "function") {
+                    bh.onclick();
+                  }
+                }, 450);
               }
             }
 
@@ -403,9 +347,7 @@ jobs:
             }).observe(document.documentElement, { childList: true, subtree: true });
 
             document.addEventListener("deviceready", initAds, false);
-            document.addEventListener("pointerdown", onCaptureTap, true);
-            document.addEventListener("touchstart", onCaptureTap, true);
-            document.addEventListener("click", onCaptureTap, true);
+            document.addEventListener("click", onMenuClick, true);
           })();
           EOF
           node --check www/rsya-bridge.js
@@ -448,7 +390,7 @@ jobs:
             keytool -genkeypair -v -keystore release.keystore \
               -alias "$KEY_ALIAS" \
               -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "$KS_PASS" -keypass "$KS_PASS" \
+              -storepass "$KS_PASS" -keypass "$KEY_PASS" \
               -dname "CN=SolarProbe, OU=Dev, O=SolarProbe, L=Moscow, S=Moscow, C=RU"
           fi
 
