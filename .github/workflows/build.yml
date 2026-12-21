@@ -152,7 +152,16 @@ jobs:
               "ch.id === 24 ?",
               1,
           )
-
+          src = src.replace(
+              "function endG(win, t, x, f) {",
+              "function endG(win, t, x, f) {\nwindow.__pkEndG = endG; window.__pkSt = st;",
+              1,
+          )
+          src = src.replace(
+              "const ch = PK.CHS[PK.save.ch] || PK.CHS[1]; PK.save.bank += st.ship.data;",
+              "const ch = PK.CHS[PK.save.ch] || PK.CHS[1]; window.__pkLastEndGain = st.ship.data; window.__pkLastEndAt = Date.now(); PK.save.bank += st.ship.data;",
+              1,
+          )
           src = src.replace(
               target_fn,
               "function playHonestAd(mode) {\nwindow.__pkLastAdMode = mode;",
@@ -189,14 +198,21 @@ jobs:
               ),
               1,
           )
-          src = src.replace(
-              target_cut,
-              "if (false && !skipCut && diff >= 40 && diff < 450) s.bank -= 40;",
-              1,
+          dedupe_logic = (
+              "if (!skipCut && !window.__pkSkipCutOnce && diff > 0) {\n"
+              "  if (window.__pkLastEndGain && Date.now() - (window.__pkLastEndAt || 0) < 400 && diff === window.__pkLastEndGain) {\n"
+              "    s.bank -= diff;\n"
+              "    window.__pkLastEndGain = 0;\n"
+              "  } else if (diff >= 80 && diff % 20 === 0 && window.__pkLastEndGain && diff === window.__pkLastEndGain * 2) {\n"
+              "    s.bank -= diff / 2;\n"
+              "    window.__pkLastEndGain = 0;\n"
+              "  }\n"
+              "}"
           )
+          src = src.replace(target_cut, dedupe_logic, 1)
 
           path.write_text(src, encoding="utf-8")
-          print("Patched www/code0.js: 24 chapters, round TB, full bank rewards, harder upgrades")
+          print("Patched www/code0.js: 24 chapters, exact TB dedupe, test hooks, RSYA rewards")
           PY
 
       - name: Inject clean 1-click RSYA rewarded bridge (R-M-20695026-1)
@@ -205,6 +221,7 @@ jobs:
           cat > www/rsya-bridge.js <<'EOF'
           (function () {
             var REWARDED_BLOCK_ID = "R-M-20695026-1";
+            var SHOW_TEST_BAR = true;
 
             var initialized = false;
             var initializing = false;
@@ -217,36 +234,96 @@ jobs:
             var loadStartedAt = 0;
             var lastShowAt = 0;
 
+            function moveEdgeControl(el, side, shiftPx) {
+              if (!el || el.__pkMoved) return;
+              var cs = window.getComputedStyle(el);
+              if (cs.position === "fixed" || cs.position === "absolute") {
+                var cur = parseFloat(cs[side]);
+                if (!isNaN(cur)) {
+                  el.style.setProperty(side, (cur + shiftPx) + "px", "important");
+                  el.__pkMoved = true;
+                  return;
+                }
+              }
+              var rect = el.getBoundingClientRect();
+              if (rect.width === 0) return;
+              el.style.setProperty("position", "relative", "important");
+              el.style.setProperty(side, shiftPx + "px", "important");
+              el.__pkMoved = true;
+            }
+
             function shiftControlsInward() {
-              var bl = document.getElementById("bl");
-              var brt = document.getElementById("brt");
-              var bt = document.getElementById("bt");
-              if (bl && !bl.__pkShifted) {
-                bl.__pkShifted = true;
-                bl.style.setProperty("margin-left", "46px", "important");
-                if (bl.parentElement && bl.parentElement !== document.body) {
-                  var pcs = window.getComputedStyle(bl.parentElement);
-                  if (pcs.position === "fixed" || pcs.position === "absolute") {
-                    bl.parentElement.style.setProperty("padding-left", "46px", "important");
-                  }
-                }
-              }
-              if (brt && !brt.__pkShifted) {
-                brt.__pkShifted = true;
-                brt.style.setProperty("margin-left", "12px", "important");
-              }
-              if (bt && !bt.__pkShifted) {
-                bt.__pkShifted = true;
-                bt.style.setProperty("margin-right", "46px", "important");
-                if (bt.parentElement && bt.parentElement !== document.body) {
-                  var tcs = window.getComputedStyle(bt.parentElement);
-                  if (tcs.position === "fixed" || tcs.position === "absolute") {
-                    bt.parentElement.style.setProperty("padding-right", "46px", "important");
-                  }
-                }
-              }
+              moveEdgeControl(document.getElementById("bl"), "left", 58);
+              moveEdgeControl(document.getElementById("brt"), "left", 58);
+              moveEdgeControl(document.getElementById("bt"), "right", 58);
             }
             setInterval(shiftControlsInward, 250);
+
+            function mountTestBar() {
+              if (!SHOW_TEST_BAR || !document.body || document.getElementById("pk-test-bar")) return;
+              var bar = document.createElement("div");
+              bar.id = "pk-test-bar";
+              bar.style.cssText = "position:fixed;right:10px;top:76px;z-index:2147483646;display:flex;gap:4px;background:rgba(15,23,42,0.86);padding:4px 6px;border-radius:8px;border:1px solid rgba(125,211,252,0.45);";
+
+              function makeBtn(label, handler) {
+                var b = document.createElement("button");
+                b.type = "button";
+                b.textContent = label;
+                b.style.cssText = "font-size:10px;padding:3px 6px;border-radius:5px;border:1px solid #38bdf8;background:#0f172a;color:#e0f2fe;font-weight:700;";
+                b.onclick = function (ev) {
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  handler();
+                };
+                return b;
+              }
+
+              bar.appendChild(makeBtn("+1 Гл", function () {
+                var pk = window.__PK || window.PK;
+                if (!pk || !pk.save) return;
+                if (pk.save.ch < 24) pk.save.ch += 1;
+                if (pk.save.unl < pk.save.ch) pk.save.unl = pk.save.ch;
+                window.__pkSelAct = Math.floor((pk.save.ch - 1) / 6);
+                window.__pkSkipCutOnce = true;
+                if (typeof pk.wSave === "function") pk.wSave();
+                if (typeof pk.renderMenu === "function") pk.renderMenu();
+                setTimeout(function () { window.__pkSkipCutOnce = false; }, 300);
+              }));
+
+              bar.appendChild(makeBtn("Победа", function () {
+                var pk = window.__PK || window.PK;
+                if (!pk || !pk.save) return;
+                var ch = (pk.CHS && pk.CHS[pk.save.ch]) || { td: 40, t: "Тест", f: "" };
+                if (window.__pkSt && window.__pkSt.ship && typeof window.__pkEndG === "function") {
+                  window.__pkSt.ship.data = ch.td;
+                  window.__pkEndG(true, ch.t, "Тестовое завершение главы.", ch.f || "");
+                } else {
+                  window.__pkSkipCutOnce = true;
+                  pk.save.bank = (pk.save.bank || 0) + ch.td;
+                  if (pk.save.ch < 24 && pk.save.unl === pk.save.ch) pk.save.unl = pk.save.ch + 1;
+                  if (pk.save.ch < 24) {
+                    pk.save.ch += 1;
+                    window.__pkSelAct = Math.floor((pk.save.ch - 1) / 6);
+                  }
+                  if (typeof pk.wSave === "function") pk.wSave();
+                  if (typeof pk.renderMenu === "function") pk.renderMenu();
+                  setTimeout(function () { window.__pkSkipCutOnce = false; }, 300);
+                }
+              }));
+
+              bar.appendChild(makeBtn("+100 ТБ", function () {
+                var pk = window.__PK || window.PK;
+                if (!pk || !pk.save) return;
+                window.__pkSkipCutOnce = true;
+                pk.save.bank = (pk.save.bank || 0) + 100;
+                if (typeof pk.wSave === "function") pk.wSave();
+                if (typeof pk.renderMenu === "function") pk.renderMenu();
+                setTimeout(function () { window.__pkSkipCutOnce = false; }, 300);
+              }));
+
+              document.body.appendChild(bar);
+            }
+            setInterval(mountTestBar, 400);
 
             function normalizeText(el) {
               return ((el && (el.textContent || el.innerText)) || "").replace(/\s+/g, " ").trim();
