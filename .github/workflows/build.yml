@@ -31,7 +31,28 @@ jobs:
           rm -rf build_app
           mkdir -p build_app
           unzip -o "game (9).zip" -d build_app
-          rm -rf build_app/platforms build_app/plugins
+          rm -rf build_app/platforms build_app/plugins   
+      - name: Inspect code0.js sections
+        working-directory: build_app
+        run: |
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          lines = Path("www/code0.js").read_text(encoding="utf-8").splitlines()
+          keywords = ["pk-ad-timer", "let sec = 30", "+1 Бак", "+50 ТБ", "+Бак", "Глава 1"]
+          shown = set()
+
+          for i, line in enumerate(lines):
+              if any(k in line for k in keywords):
+                  start = max(0, i - 12)
+                  end = min(len(lines), i + 28)
+                  for j in range(start, end):
+                      if j not in shown:
+                          shown.add(j)
+                          print(f"{j + 1}: {lines[j]}")
+                  print("=" * 60)
+          PY
 
       - name: Hook native ad timer in code0.js
         working-directory: build_app
