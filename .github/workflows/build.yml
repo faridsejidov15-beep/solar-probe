@@ -32,32 +32,13 @@ jobs:
           mkdir -p build_app
           unzip -o "game (9).zip" -d build_app
           rm -rf build_app/platforms build_app/plugins
-      - name: Inspect chapters in code0.js
+
+      - name: Hook native ad timer and 24 chapters in code0.js
         working-directory: build_app
         run: |
           python3 - <<'PY'
           from pathlib import Path
-
-          lines = Path("www/code0.js").read_text(encoding="utf-8").splitlines()
-          keywords = ["Выход в невесомость", "ОТРЯВ ОТ ЗЕМЛИ", "ОТРЫВ ОТ ЗЕМЛИ", "renderMenu", "upgrade"]
-          shown = set()
-
-          for i, line in enumerate(lines):
-              if any(k in line for k in keywords):
-                  start = max(0, i - 4)
-                  end = min(len(lines), i + 28)
-                  for j in range(start, end):
-                      if j not in shown:
-                          shown.add(j)
-                          print(f"{j + 1}: {lines[j]}")
-                  print("=" * 40)
-          PY
-
-      - name: Hook native ad timer in code0.js
-        working-directory: build_app
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
+          import re
 
           path = Path("www/code0.js")
           src = path.read_text(encoding="utf-8")
@@ -66,15 +47,111 @@ jobs:
           target_append = "document.body.appendChild(ov);"
           target_sec = "let sec = 30;"
           target_cut = "if (!skipCut && diff >= 40 && diff < 450) s.bank -= 40;"
+          target_loop = "for (let i = 1; i <= 4; i++) {"
+          target_costs = "const c1 = 40 + save.sh * 35, c2 = 40 + save.en * 35, c3 = 40 + save.fu * 35;"
+          target_end1 = "if (win && PK.save.ch < 4 && PK.save.unl === PK.save.ch) PK.save.unl = PK.save.ch + 1;"
+          target_end2 = "if (win && PK.save.ch < 4) PK.save.ch++;"
+          target_end3 = "ch.id === 4 ? 'НОВЫЙ РЕКОРДНЫЙ ВИТОК 🚀' : 'СЛЕДУЮЩАЯ ГЛАВА ➔'"
 
           for name, t in [
               ("playHonestAd", target_fn),
               ("append", target_append),
               ("sec", target_sec),
               ("cut", target_cut),
+              ("loop", target_loop),
+              ("costs", target_costs),
+              ("end1", target_end1),
+              ("end2", target_end2),
+              ("end3", target_end3),
           ]:
               if t not in src:
                   raise SystemExit(f"Missing target in www/code0.js: {name}")
+
+          chapters_24 = """const CHS = (function () {
+            const acts = [
+              { name: 'ОТРЯВ ОТ ЗЕМЛИ', titles: ['Выход в невесомость', 'Первая коррекция', 'За пределами Луны', 'Солнечный парус', 'Поток частиц', 'Рубеж первого акта'], fact: '🛰 <b>Факт миссии:</b> Углеродный щит толщиной 11,4 см выдерживает температуру до 1 377 °C, сохраняя приборы внутри при +29 °C.' },
+              { name: 'ТАНГО С ВЕНЕРОЙ', titles: ['Гравитационная праща', 'Верхние облака', 'Второй обход Венеры', 'Резонансная петля', 'Серный шлейф', 'Сброс орбитальной скорости'], fact: '🪐 <b>Зачем нужна Венера?</b> Чтобы погасить орбитальную скорость Земли и приблизиться к Солнцу, зонд совершает серию гравитационных манёвров.' },
+              { name: 'СОЛНЕЧНАЯ БУРЯ', titles: ['Сквозь корональный выброс', 'Магнитный сдвиг', 'Линия Меркурия', 'Каменный коридор', 'Плазменный порыв', 'Пик радиации'], fact: '⚡ <b>Солнечный ветер:</b> Вблизи Солнца потоки заряженных частиц разгоняются до 800 км/с, формируя космическую погоду.' },
+              { name: 'СОЛНЕЧНАЯ КОРОНА', titles: ['Граница короны', 'Волны Альвена', 'Пылевой пояс', 'Горячий перигелий', 'Над фотосферой', 'Прикосновение к звезде'], fact: '🏆 <b>Абсолютный рекорд:</b> Скорость солнечного зонда у звезды достигает 692 000 км/ч — это самый быстрый аппарат в истории человечества!' }
+            ];
+            const tds = [
+              35, 45, 58, 72, 90, 110,
+              135, 160, 185, 210, 238, 265,
+              300, 335, 370, 410, 450, 490,
+              540, 590, 645, 700, 760, 820
+            ];
+            const arr = [null];
+            for (let i = 1; i <= 24; i++) {
+              const a = Math.floor((i - 1) / 6);
+              const s = (i - 1) % 6;
+              const td = tds[i - 1];
+              const dist = Math.max(660, Math.round(1880 - (i - 1) * 52));
+              const ast = 12 + (i - 1) * 3 + (s === 5 ? 4 : 0);
+              const str = 20 + Math.floor((i - 1) * 1.4);
+              const bossTag = s === 5 ? ' • ПРОРЫВ' : '';
+              arr.push({
+                id: i,
+                b: 'ГЛАВА ' + i + ' из 24 • ' + acts[a].name + bossTag,
+                t: acts[a].titles[s],
+                td: td,
+                dist: dist,
+                ast: ast,
+                str: str,
+                d: 'Удерживайте <b>золотой тепловой щит</b> на Солнце, лавируйте среди осколков (' + ast + ') и передайте <b>' + td + ' ТБ</b> данных на Землю.',
+                f: acts[a].fact
+              });
+            }
+            return arr;
+          })();"""
+
+          src_new, count = re.subn(r"const CHS = \[null,[\s\S]*?\n\s*\];", chapters_24, src, count=1)
+          if count != 1:
+              raise SystemExit("Failed to replace CHS array in www/code0.js")
+          src = src_new
+
+          new_loop = """const selAct = typeof window.__pkSelAct === 'number' ? window.__pkSelAct : Math.floor(((save.ch || 1) - 1) / 6);
+          window.__pkSelAct = selAct;
+          const actBar = document.createElement('div');
+          actBar.style.cssText = 'display:flex;gap:4px;width:100%;justify-content:center;margin-bottom:4px;flex-wrap:wrap;';
+          for (let a = 0; a < 4; a++) {
+            const firstCh = a * 6 + 1;
+            const lastCh = firstCh + 5;
+            const ab = document.createElement('button');
+            ab.className = 'ch-btn' + (selAct === a ? ' sel' : '') + (firstCh > save.unl ? ' lock' : '');
+            ab.style.cssText = 'font-size:10px;padding:3px 7px;';
+            ab.textContent = (firstCh > save.unl ? '🔒 ' : '') + 'Акт ' + (a + 1) + ' (' + firstCh + '-' + lastCh + ')';
+            ab.onclick = function () {
+              if (firstCh <= save.unl) {
+                window.__pkSelAct = a;
+                renderMenu();
+              }
+            };
+            actBar.appendChild(ab);
+          }
+          cr.appendChild(actBar);
+          for (let i = selAct * 6 + 1; i <= selAct * 6 + 6; i++) {"""
+
+          src = src.replace(target_loop, new_loop, 1)
+          src = src.replace(
+              target_costs,
+              "const c1 = 60 + save.sh * 65 + save.sh * save.sh * 25, c2 = 60 + save.en * 65 + save.en * save.en * 25, c3 = 60 + save.fu * 65 + save.fu * save.fu * 25;",
+              1,
+          )
+          src = src.replace(
+              target_end1,
+              "if (win && PK.save.ch < 24 && PK.save.unl === PK.save.ch) PK.save.unl = PK.save.ch + 1;",
+              1,
+          )
+          src = src.replace(
+              target_end2,
+              "if (win && PK.save.ch < 24) { PK.save.ch++; window.__pkSelAct = Math.floor((PK.save.ch - 1) / 6); }",
+              1,
+          )
+          src = src.replace(
+              target_end3,
+              "ch.id === 24 ? 'НОВЫЙ РЕКОРДНЫЙ ВИТОК 🚀' : 'СЛЕДУЮЩАЯ ГЛАВА ➔'",
+              1,
+          )
 
           src = src.replace(
               target_fn,
@@ -119,7 +196,7 @@ jobs:
           )
 
           path.write_text(src, encoding="utf-8")
-          print("Patched www/code0.js successfully")
+          print("Patched www/code0.js: 24 chapters, harder upgrades, direct RSYA rewards")
           PY
 
       - name: Inject clean 1-click RSYA rewarded bridge (R-M-20695026-1)
