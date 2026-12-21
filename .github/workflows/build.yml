@@ -51,7 +51,7 @@ jobs:
           target_costs = "const c1 = 40 + save.sh * 35, c2 = 40 + save.en * 35, c3 = 40 + save.fu * 35;"
           target_end1 = "if (win && PK.save.ch < 4 && PK.save.unl === PK.save.ch) PK.save.unl = PK.save.ch + 1;"
           target_end2 = "if (win && PK.save.ch < 4) PK.save.ch++;"
-          target_end3 = "ch.id === 4 ? 'НОВЫЙ РЕКОРДНЫЙ ВИТОК 🚀' : 'СЛЕДУЮЩАЯ ГЛАВА ➔'"
+          target_end3 = "ch.id === 4 ? 'НОВЫЙ РЕКОРДНЫЙ ВИТОК 🚀' : 'СЛЕДУЮЩА ГЛАВА ➔'"
 
           for name, t in [
               ("playHonestAd", target_fn),
@@ -191,12 +191,12 @@ jobs:
           )
           src = src.replace(
               target_cut,
-              "if (!skipCut && !window.__pkSkipCutOnce && diff >= 40 && diff < 450) s.bank -= 40;",
+              "if (false && !skipCut && diff >= 40 && diff < 450) s.bank -= 40;",
               1,
           )
 
           path.write_text(src, encoding="utf-8")
-          print("Patched www/code0.js: 24 chapters, round TB, harder upgrades, direct RSYA rewards")
+          print("Patched www/code0.js: 24 chapters, round TB, full bank rewards, harder upgrades")
           PY
 
       - name: Inject clean 1-click RSYA rewarded bridge (R-M-20695026-1)
@@ -217,16 +217,36 @@ jobs:
             var loadStartedAt = 0;
             var lastShowAt = 0;
 
-            function injectControlOffsets() {
-              if (!document.head || document.getElementById("pk-control-offsets")) return;
-              var st = document.createElement("style");
-              st.id = "pk-control-offsets";
-              st.textContent =
-                "#bl, #brt { transform: translateX(48px) !important; }" +
-                "#bt { transform: translateX(-48px) !important; }";
-              document.head.appendChild(st);
+            function shiftControlsInward() {
+              var bl = document.getElementById("bl");
+              var brt = document.getElementById("brt");
+              var bt = document.getElementById("bt");
+              if (bl && !bl.__pkShifted) {
+                bl.__pkShifted = true;
+                bl.style.setProperty("margin-left", "46px", "important");
+                if (bl.parentElement && bl.parentElement !== document.body) {
+                  var pcs = window.getComputedStyle(bl.parentElement);
+                  if (pcs.position === "fixed" || pcs.position === "absolute") {
+                    bl.parentElement.style.setProperty("padding-left", "46px", "important");
+                  }
+                }
+              }
+              if (brt && !brt.__pkShifted) {
+                brt.__pkShifted = true;
+                brt.style.setProperty("margin-left", "12px", "important");
+              }
+              if (bt && !bt.__pkShifted) {
+                bt.__pkShifted = true;
+                bt.style.setProperty("margin-right", "46px", "important");
+                if (bt.parentElement && bt.parentElement !== document.body) {
+                  var tcs = window.getComputedStyle(bt.parentElement);
+                  if (tcs.position === "fixed" || tcs.position === "absolute") {
+                    bt.parentElement.style.setProperty("padding-right", "46px", "important");
+                  }
+                }
+              }
             }
-            setInterval(injectControlOffsets, 300);
+            setInterval(shiftControlsInward, 250);
 
             function normalizeText(el) {
               return ((el && (el.textContent || el.innerText)) || "").replace(/\s+/g, " ").trim();
