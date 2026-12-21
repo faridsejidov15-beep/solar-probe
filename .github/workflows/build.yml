@@ -153,13 +153,18 @@ jobs:
               1,
           )
           src = src.replace(
+              "document.getElementById('bst').onclick = function () { PK.initA(); reset();",
+              "document.getElementById('bst').onclick = function () { window.__pkBankBeforeRun = PK.save.bank || 0; PK.initA(); reset();",
+              1,
+          )
+          src = src.replace(
               "function endG(win, t, x, f) {",
               "function endG(win, t, x, f) {\nwindow.__pkEndG = endG; window.__pkSt = st;",
               1,
           )
           src = src.replace(
               "const ch = PK.CHS[PK.save.ch] || PK.CHS[1]; PK.save.bank += st.ship.data;",
-              "const ch = PK.CHS[PK.save.ch] || PK.CHS[1]; window.__pkLastEndGain = st.ship.data; window.__pkLastEndAt = Date.now(); PK.save.bank += st.ship.data;",
+              "const ch = PK.CHS[PK.save.ch] || PK.CHS[1]; const __base = typeof window.__pkBankBeforeRun === 'number' ? window.__pkBankBeforeRun : (PK.save.bank || 0); PK.save.bank = __base + (st.ship.data || 0); window.__pkBankBeforeRun = PK.save.bank; window.__pkSkipCutOnce = true; setTimeout(function () { window.__pkSkipCutOnce = false; }, 600);",
               1,
           )
           src = src.replace(
@@ -191,6 +196,7 @@ jobs:
                   "    if (typeof pk.wSave === 'function') pk.wSave();\n"
                   "  } else {\n"
                   "    try { grantReward(m); } catch (e) {}\n"
+                  "    if (pk && pk.save) window.__pkBankBeforeRun = pk.save.bank || 0;\n"
                   "  }\n"
                   "  setTimeout(function () { window.__pkSkipCutOnce = false; }, 500);\n"
                   "};\n"
@@ -198,21 +204,10 @@ jobs:
               ),
               1,
           )
-          dedupe_logic = (
-              "if (!skipCut && !window.__pkSkipCutOnce && diff > 0) {\n"
-              "  if (window.__pkLastEndGain && Date.now() - (window.__pkLastEndAt || 0) < 400 && diff === window.__pkLastEndGain) {\n"
-              "    s.bank -= diff;\n"
-              "    window.__pkLastEndGain = 0;\n"
-              "  } else if (diff >= 80 && diff % 20 === 0 && window.__pkLastEndGain && diff === window.__pkLastEndGain * 2) {\n"
-              "    s.bank -= diff / 2;\n"
-              "    window.__pkLastEndGain = 0;\n"
-              "  }\n"
-              "}"
-          )
-          src = src.replace(target_cut, dedupe_logic, 1)
+          src = src.replace(target_cut, "/* exact bank accounting handled in endG */", 1)
 
           path.write_text(src, encoding="utf-8")
-          print("Patched www/code0.js: 24 chapters, exact TB dedupe, test hooks, RSYA rewards")
+          print("Patched www/code0.js: exact bank accounting, 24 chapters, RSYA rewards")
           PY
 
       - name: Inject clean 1-click RSYA rewarded bridge (R-M-20695026-1)
@@ -234,47 +229,40 @@ jobs:
             var loadStartedAt = 0;
             var lastShowAt = 0;
 
-            function moveEdgeControl(el, side, shiftPx) {
-              if (!el || el.__pkMoved) return;
-              var cs = window.getComputedStyle(el);
-              if (cs.position === "fixed" || cs.position === "absolute") {
-                var cur = parseFloat(cs[side]);
-                if (!isNaN(cur)) {
-                  el.style.setProperty(side, (cur + shiftPx) + "px", "important");
-                  el.__pkMoved = true;
-                  return;
-                }
+            function ensureLayoutStyle() {
+              if (!document.head) return;
+              var st = document.getElementById("pk-hard-layout");
+              if (!st) {
+                st = document.createElement("style");
+                st.id = "pk-hard-layout";
+                st.textContent =
+                  "#bl, #brt { translate: 64px 0 !important; }" +
+                  "#bt { translate: -64px 0 !important; }";
               }
-              var rect = el.getBoundingClientRect();
-              if (rect.width === 0) return;
-              el.style.setProperty("position", "relative", "important");
-              el.style.setProperty(side, shiftPx + "px", "important");
-              el.__pkMoved = true;
+              if (document.head.lastElementChild !== st) {
+                document.head.appendChild(st);
+              }
             }
-
-            function shiftControlsInward() {
-              moveEdgeControl(document.getElementById("bl"), "left", 58);
-              moveEdgeControl(document.getElementById("brt"), "left", 58);
-              moveEdgeControl(document.getElementById("bt"), "right", 58);
-            }
-            setInterval(shiftControlsInward, 250);
+            setInterval(ensureLayoutStyle, 500);
 
             function mountTestBar() {
-              if (!SHOW_TEST_BAR || !document.body || document.getElementById("pk-test-bar")) return;
-              var bar = document.createElement("div");
+              if (!SHOW_TEST_BAR || !document.body) return;
+              var bar = document.getElementById("pk-test-bar");
+              if (bar) return;
+              bar = document.createElement("div");
               bar.id = "pk-test-bar";
-              bar.style.cssText = "position:fixed;right:10px;top:76px;z-index:2147483646;display:flex;gap:4px;background:rgba(15,23,42,0.86);padding:4px 6px;border-radius:8px;border:1px solid rgba(125,211,252,0.45);";
+              bar.style.cssText = "position:fixed;right:12px;bottom:14px;z-index:2147483647;display:flex;gap:6px;background:rgba(15,23,42,0.92);padding:5px 7px;border-radius:8px;border:1px solid #38bdf8;";
 
               function makeBtn(label, handler) {
                 var b = document.createElement("button");
                 b.type = "button";
                 b.textContent = label;
-                b.style.cssText = "font-size:10px;padding:3px 6px;border-radius:5px;border:1px solid #38bdf8;background:#0f172a;color:#e0f2fe;font-weight:700;";
-                b.onclick = function (ev) {
+                b.style.cssText = "font-size:11px;padding:4px 8px;border-radius:6px;border:1px solid #38bdf8;background:#0f172a;color:#e0f2fe;font-weight:700;";
+                b.addEventListener("click", function (ev) {
                   ev.preventDefault();
                   ev.stopPropagation();
                   handler();
-                };
+                }, true);
                 return b;
               }
 
@@ -284,22 +272,23 @@ jobs:
                 if (pk.save.ch < 24) pk.save.ch += 1;
                 if (pk.save.unl < pk.save.ch) pk.save.unl = pk.save.ch;
                 window.__pkSelAct = Math.floor((pk.save.ch - 1) / 6);
-                window.__pkSkipCutOnce = true;
                 if (typeof pk.wSave === "function") pk.wSave();
                 if (typeof pk.renderMenu === "function") pk.renderMenu();
-                setTimeout(function () { window.__pkSkipCutOnce = false; }, 300);
               }));
 
               bar.appendChild(makeBtn("Победа", function () {
                 var pk = window.__PK || window.PK;
                 if (!pk || !pk.save) return;
                 var ch = (pk.CHS && pk.CHS[pk.save.ch]) || { td: 40, t: "Тест", f: "" };
+                if (typeof window.__pkBankBeforeRun !== "number") {
+                  window.__pkBankBeforeRun = pk.save.bank || 0;
+                }
                 if (window.__pkSt && window.__pkSt.ship && typeof window.__pkEndG === "function") {
                   window.__pkSt.ship.data = ch.td;
                   window.__pkEndG(true, ch.t, "Тестовое завершение главы.", ch.f || "");
                 } else {
-                  window.__pkSkipCutOnce = true;
-                  pk.save.bank = (pk.save.bank || 0) + ch.td;
+                  pk.save.bank = window.__pkBankBeforeRun + ch.td;
+                  window.__pkBankBeforeRun = pk.save.bank;
                   if (pk.save.ch < 24 && pk.save.unl === pk.save.ch) pk.save.unl = pk.save.ch + 1;
                   if (pk.save.ch < 24) {
                     pk.save.ch += 1;
@@ -307,18 +296,16 @@ jobs:
                   }
                   if (typeof pk.wSave === "function") pk.wSave();
                   if (typeof pk.renderMenu === "function") pk.renderMenu();
-                  setTimeout(function () { window.__pkSkipCutOnce = false; }, 300);
                 }
               }));
 
               bar.appendChild(makeBtn("+100 ТБ", function () {
                 var pk = window.__PK || window.PK;
                 if (!pk || !pk.save) return;
-                window.__pkSkipCutOnce = true;
                 pk.save.bank = (pk.save.bank || 0) + 100;
+                window.__pkBankBeforeRun = pk.save.bank;
                 if (typeof pk.wSave === "function") pk.wSave();
                 if (typeof pk.renderMenu === "function") pk.renderMenu();
-                setTimeout(function () { window.__pkSkipCutOnce = false; }, 300);
               }));
 
               document.body.appendChild(bar);
