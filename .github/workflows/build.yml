@@ -69,16 +69,16 @@ jobs:
 
           chapters_24 = """const CHS = (function () {
             const acts = [
-              { name: 'ОТРЯВ ОТ ЗЕМЛИ', titles: ['Выход в невесомость', 'Первая коррекция', 'За пределами Луны', 'Солнечный парус', 'Поток частиц', 'Рубеж первого акта'], fact: '🛰 <b>Факт миссии:</b> Углеродный щит толщиной 11,4 см выдерживает температуру до 1 377 °C, сохраняя приборы внутри при +29 °C.' },
+              { name: 'ОТРЫВ ОТ ЗЕМЛИ', titles: ['Выход в невесомость', 'Первая коррекция', 'За пределами Луны', 'Солнечный парус', 'Поток частиц', 'Рубеж первого акта'], fact: '🛰 <b>Факт миссии:</b> Углеродный щит толщиной 11,4 см выдерживает температуру до 1 377 °C, сохраняя приборы внутри при +29 °C.' },
               { name: 'ТАНГО С ВЕНЕРОЙ', titles: ['Гравитационная праща', 'Верхние облака', 'Второй обход Венеры', 'Резонансная петля', 'Серный шлейф', 'Сброс орбитальной скорости'], fact: '🪐 <b>Зачем нужна Венера?</b> Чтобы погасить орбитальную скорость Земли и приблизиться к Солнцу, зонд совершает серию гравитационных манёвров.' },
               { name: 'СОЛНЕЧНАЯ БУРЯ', titles: ['Сквозь корональный выброс', 'Магнитный сдвиг', 'Линия Меркурия', 'Каменный коридор', 'Плазменный порыв', 'Пик радиации'], fact: '⚡ <b>Солнечный ветер:</b> Вблизи Солнца потоки заряженных частиц разгоняются до 800 км/с, формируя космическую погоду.' },
               { name: 'СОЛНЕЧНАЯ КОРОНА', titles: ['Граница короны', 'Волны Альвена', 'Пылевой пояс', 'Горячий перигелий', 'Над фотосферой', 'Прикосновение к звезде'], fact: '🏆 <b>Абсолютный рекорд:</b> Скорость солнечного зонда у звезды достигает 692 000 км/ч — это самый быстрый аппарат в истории человечества!' }
             ];
             const tds = [
-              35, 45, 58, 72, 90, 110,
-              135, 160, 185, 210, 238, 265,
-              300, 335, 370, 410, 450, 490,
-              540, 590, 645, 700, 760, 820
+              40, 70, 90, 120, 150, 180,
+              210, 240, 270, 300, 330, 360,
+              400, 440, 480, 520, 560, 600,
+              640, 680, 720, 760, 800, 850
             ];
             const arr = [null];
             for (let i = 1; i <= 24; i++) {
@@ -149,7 +149,7 @@ jobs:
           )
           src = src.replace(
               target_end3,
-              "ch.id === 24 ? 'НОВЫЙ РЕКОРДНЫЙ ВИТОК 🚀' : 'СЛЕДУЮЩАЯ ГЛАВА ➔'",
+              "ch.id === 24 ? 'НОВЫЙ РЕКОРДНЫЙ ВИТОК 🚀' : 'СЛЕДУЮЩА ГЛАВА ➔'",
               1,
           )
 
@@ -196,7 +196,7 @@ jobs:
           )
 
           path.write_text(src, encoding="utf-8")
-          print("Patched www/code0.js: 24 chapters, harder upgrades, direct RSYA rewards")
+          print("Patched www/code0.js: 24 chapters, round TB, harder upgrades, direct RSYA rewards")
           PY
 
       - name: Inject clean 1-click RSYA rewarded bridge (R-M-20695026-1)
@@ -216,6 +216,17 @@ jobs:
             var pausedByAd = false;
             var loadStartedAt = 0;
             var lastShowAt = 0;
+
+            function injectControlOffsets() {
+              if (!document.head || document.getElementById("pk-control-offsets")) return;
+              var st = document.createElement("style");
+              st.id = "pk-control-offsets";
+              st.textContent =
+                "#bl, #brt { transform: translateX(48px) !important; }" +
+                "#bt { transform: translateX(-48px) !important; }";
+              document.head.appendChild(st);
+            }
+            setInterval(injectControlOffsets, 300);
 
             function normalizeText(el) {
               return ((el && (el.textContent || el.innerText)) || "").replace(/\s+/g, " ").trim();
