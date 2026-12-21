@@ -83,7 +83,6 @@ jobs:
                   "    try { grantReward(m); } catch (e) {}\n"
                   "    if (pk.save.hyd <= prevHyd) pk.save.hyd = prevHyd + 1;\n"
                   "    if (typeof pk.wSave === 'function') pk.wSave();\n"
-                  "    window.__pkRefuelFlag = true;\n"
                   "  } else {\n"
                   "    try { grantReward(m); } catch (e) {}\n"
                   "  }\n"
@@ -120,28 +119,39 @@ jobs:
             var pausedByAd = false;
             var loadStartedAt = 0;
             var lastShowAt = 0;
-            var lastStatus = "v5-ready";
+            var lastStatus = "v6-ready";
 
             function isFlightTankText(txt) {
-              return txt.length <= 20 && txt.indexOf("+Бак") !== -1 && txt.indexOf("+1 Бак") === -1;
+              return txt.length <= 24 && txt.indexOf("+Бак") !== -1 && txt.indexOf("+1 Бак") === -1;
             }
 
-            function hideAndLockFlightTank() {
+            function getFlightTankCount(txt) {
+              var m = txt.match(/\((\d+)\)/);
+              return m ? parseInt(m[1], 10) : 0;
+            }
+
+            function syncFlightTankButton() {
               var nodes = document.querySelectorAll("button, [role='button'], div, span");
               for (var i = 0; i < nodes.length; i++) {
                 var el = nodes[i];
                 var txt = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
-                if (isFlightTankText(txt)) {
-                  var btn = el.closest ? el.closest("button, [role='button']") || el : el;
-                  btn.style.setProperty("display", "none", "important");
-                  btn.style.setProperty("visibility", "hidden", "important");
+                if (!isFlightTankText(txt)) continue;
+                var btn = el.closest ? el.closest("button, [role='button']") || el : el;
+                var count = getFlightTankCount(txt);
+                btn.style.removeProperty("display");
+                btn.style.removeProperty("visibility");
+                if (count > 0) {
+                  btn.style.removeProperty("pointer-events");
+                  btn.style.opacity = "1";
+                  btn.disabled = false;
+                } else {
                   btn.style.setProperty("pointer-events", "none", "important");
+                  btn.style.opacity = "0.45";
                   btn.disabled = true;
-                  btn.onclick = null;
                 }
               }
             }
-            setInterval(hideAndLockFlightTank, 150);
+            setInterval(syncFlightTankButton, 150);
 
             ["pointerdown", "touchstart", "mousedown", "click"].forEach(function (evName) {
               document.addEventListener(evName, function (ev) {
@@ -149,7 +159,8 @@ jobs:
                 if (!t) return;
                 var box = t.closest ? t.closest("button, [role='button']") || t : t;
                 var txt = (box.innerText || box.textContent || "").replace(/\s+/g, " ").trim();
-                if (isFlightTankText(txt)) {
+                if (!isFlightTankText(txt)) return;
+                if (getFlightTankCount(txt) <= 0) {
                   ev.preventDefault();
                   ev.stopPropagation();
                   if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
@@ -352,14 +363,6 @@ jobs:
                 window.__pkLastAdMode = "tank1";
               } else if (txt.indexOf("+50 ТБ") !== -1) {
                 window.__pkLastAdMode = "tb50";
-              } else if (txt.indexOf("ЗАПУСК МИССИИ") !== -1) {
-                setTimeout(function () {
-                  var pk = window.__PK || window.PK;
-                  var bh = document.getElementById("b-hyd");
-                  if (pk && pk.save && pk.save.hyd > 0 && bh && typeof bh.onclick === "function") {
-                    bh.onclick();
-                  }
-                }, 450);
               }
             }
 
