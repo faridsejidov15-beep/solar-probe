@@ -31,28 +31,7 @@ jobs:
           rm -rf build_app
           mkdir -p build_app
           unzip -o "game (9).zip" -d build_app
-          rm -rf build_app/platforms build_app/plugins   
-      - name: Inspect code0.js sections
-        working-directory: build_app
-        run: |
-
-          python3 - <<'PY'
-          from pathlib import Path
-
-          lines = Path("www/code0.js").read_text(encoding="utf-8").splitlines()
-          keywords = ["buyFor", "pk-ad-timer", "let sec = 30", "chapters", "CHAPTERS"]
-          shown = set()
-
-          for i, line in enumerate(lines):
-              if any(k in line for k in keywords):
-                  start = max(0, i - 12)
-                  end = min(len(lines), i + 28)
-                  for j in range(start, end):
-                      if j not in shown:
-                          shown.add(j)
-                          print(f"{j + 1}: {lines[j]}")
-                  print("=" * 60)
-          PY
+          rm -rf build_app/platforms build_app/plugins
 
       - name: Hook native ad timer in code0.js
         working-directory: build_app
@@ -63,14 +42,25 @@ jobs:
           path = Path("www/code0.js")
           src = path.read_text(encoding="utf-8")
 
+          target_fn = "function playHonestAd(mode) {"
           target_append = "document.body.appendChild(ov);"
           target_sec = "let sec = 30;"
+          target_cut = "if (!skipCut && diff >= 40 && diff < 450) s.bank -= 40;"
 
-          if target_append not in src or target_sec not in src:
-              raise SystemExit(
-                  f"Targets missing: append={target_append in src}, sec={target_sec in src}"
-              )
+          for name, t in [
+              ("playHonestAd", target_fn),
+              ("append", target_append),
+              ("sec", target_sec),
+              ("cut", target_cut),
+          ]:
+              if t not in src:
+                  raise SystemExit(f"Missing target in www/code0.js: {name}")
 
+          src = src.replace(
+              target_fn,
+              "function playHonestAd(mode) {\nwindow.__pkLastAdMode = mode;",
+              1,
+          )
           src = src.replace(
               target_append,
               "document.body.appendChild(ov);\nwindow.__pkActiveOverlay = ov;",
@@ -78,12 +68,28 @@ jobs:
           )
           src = src.replace(
               target_sec,
-              "let sec = 30;\nwindow.__pkForceFinishAd = function () { sec = 1; };",
+              (
+                  "let sec = 30;\n"
+                  "window.__pkGrantCurrentReward = function () {\n"
+                  "  try { clearInterval(iv); } catch (e) {}\n"
+                  "  try { if (ov && ov.parentNode) ov.remove(); } catch (e) {}\n"
+                  "  window.__pkActiveOverlay = null;\n"
+                  "  window.__pkSkipCutOnce = true;\n"
+                  "  try { grantReward(window.__pkLastAdMode || mode); } catch (e) {}\n"
+                  "  setTimeout(function () { window.__pkSkipCutOnce = false; }, 500);\n"
+                  "};\n"
+                  "window.__pkForceFinishAd = function () { window.__pkGrantCurrentReward(); };"
+              ),
+              1,
+          )
+          src = src.replace(
+              target_cut,
+              "if (!skipCut && !window.__pkSkipCutOnce && diff >= 40 && diff < 450) s.bank -= 40;",
               1,
           )
 
           path.write_text(src, encoding="utf-8")
-          print("Hooked ov and sec in www/code0.js successfully")
+          print("Patched www/code0.js successfully")
           PY
 
       - name: Inject clean 1-click RSYA rewarded bridge (R-M-20695026-1)
@@ -100,17 +106,15 @@ jobs:
             var adRequestPending = false;
             var isShowing = false;
             var rewardGrantedForShow = false;
+            var loadStartedAt = 0;
             var lastShowAt = 0;
-            var lastStatus = "boot";
+            var lastStatus = "v2-boot";
+            var evLog = [];
 
             function fmt(val) {
               if (!val) return "";
               if (typeof val === "string") return val;
-              try {
-                return JSON.stringify(val);
-              } catch (e) {
-                return String(val);
-              }
+              try { return JSON.stringify(val); } catch (e) { return String(val); }
             }
 
             function renderStatus() {
@@ -119,10 +123,10 @@ jobs:
               if (!el) {
                 el = document.createElement("div");
                 el.id = "pk-rsya-status";
-                el.style.cssText = "position:fixed;left:8px;right:8px;bottom:8px;z-index:2147483647;font-size:11px;line-height:1.3;color:#7dd3fc;background:rgba(2,6,23,0.85);padding:4px 8px;border-radius:6px;pointer-events:none;word-break:break-word;";
+                el.style.cssText = "position:fixed;left:6px;right:6px;bottom:6px;z-index:2147483647;font-size:10px;line-height:1.25;color:#7dd3fc;background:rgba(2,6,23,0.9);padding:4px 7px;border-radius:6px;pointer-events:none;word-break:break-word;";
                 document.body.appendChild(el);
               }
-              el.textContent = "RSYA: " + lastStatus;
+              el.textContent = "RSYA: " + lastStatus + (evLog.length ? " | " + evLog.slice(-3).join(" > ") : "");
             }
 
             function setStatus(msg) {
@@ -130,23 +134,22 @@ jobs:
               renderStatus();
             }
 
-            setInterval(renderStatus, 400);
+            setInterval(renderStatus, 350);
 
             function getAds() {
               return window.YandexAds || null;
             }
 
-            function finishNativeGameAd() {
-              if (typeof window.__pkForceFinishAd === "function") {
+            function giveRewardNow(reason) {
+              if (rewardGrantedForShow) return;
+              rewardGrantedForShow = true;
+              adRequestPending = false;
+              setStatus("GRANT(" + reason + ") mode=" + (window.__pkLastAdMode || "?"));
+              if (typeof window.__pkGrantCurrentReward === "function") {
+                try { window.__pkGrantCurrentReward(); } catch (e) { setStatus("grant err: " + fmt(e)); }
+              } else if (typeof window.__pkForceFinishAd === "function") {
                 try { window.__pkForceFinishAd(); } catch (e) {}
               }
-              setTimeout(function () {
-                if (window.__pkActiveOverlay && window.__pkActiveOverlay.parentNode) {
-                  
-                  try { window.__pkActiveOverlay.remove(); } catch (e) {}
-                  window.__pkActiveOverlay = null;
-                }
-              }, 1300);
             }
 
             function loadVideo() {
@@ -155,7 +158,7 @@ jobs:
               if (videoLoading && Date.now() - loadStartedAt < 8000) return;
               videoLoading = true;
               loadStartedAt = Date.now();
-              setStatus("loadRewardedVideo...");
+              setStatus("load...");
               try {
                 var p = ads.loadRewardedVideo({});
                 if (p && typeof p.catch === "function") {
@@ -180,11 +183,13 @@ jobs:
               isShowing = true;
               rewardGrantedForShow = false;
               lastShowAt = Date.now();
-              setStatus("showRewardedVideo...");
+              setStatus("show mode=" + (window.__pkLastAdMode || "?"));
               try {
                 var p = ads.showRewardedVideo({});
-                if (p && typeof p.catch === "function") {
-                  p.catch(function (err) {
+                if (p && typeof p.then === "function") {
+                  p.then(function (res) {
+                    if (res && res.rewarded) giveRewardNow("promise");
+                  }).catch(function (err) {
                     isShowing = false;
                     setStatus("show err: " + fmt(err));
                     setTimeout(loadVideo, 300);
@@ -196,11 +201,22 @@ jobs:
                 setTimeout(loadVideo, 300);
               }
             }
-            window.__pkStartAd = function () { adRequestPending = true; if (!initialized) initAds(); else if (videoLoaded && !isShowing) triggerShowOnce(); else loadVideo(); };
+
+            window.__pkStartAd = function () {
+              adRequestPending = true;
+              if (!initialized) initAds();
+              else if (videoLoaded && !isShowing) triggerShowOnce();
+              else loadVideo();
+            };
 
             function handleAdEvent(type, data) {
-              var low = String(type || "").toLowerCase();
-              setStatus("ev: " + type + (data ? " " + fmt(data) : ""));
+              var name = String(type || "");
+              var low = name.toLowerCase();
+              if (low.indexOf("reward") !== -1 || low.indexOf("yandex") !== -1 || low.indexOf("ad") !== -1) {
+                evLog.push(name);
+                if (evLog.length > 8) evLog.shift();
+                renderStatus();
+              }
               if (low.indexOf("didload") !== -1 || low === "rewardedloaded") {
                 videoLoading = false;
                 videoLoaded = true;
@@ -210,54 +226,43 @@ jobs:
                 videoLoaded = false;
                 adRequestPending = false;
                 isShowing = false;
-                pendingFlightTankTarget = null;
                 setTimeout(loadVideo, 1500);
-              } else if (low.indexOf("didreward") !== -1 || low.indexOf("earn") !== -1) {
-                if (!rewardGrantedForShow) {
-                  rewardGrantedForShow = true;
-                  adRequestPending = false;
-                  finishNativeGameAd();
-                }
-              } else if (low.indexOf("dismiss") !== -1 || low.indexOf("close") !== -1) {
+              } else if (low.indexOf("didreward") !== -1 || low.indexOf("earn") !== -1 || low === "rewarded") {
+                giveRewardNow(name);
+              } else if (low.indexOf("dismiss") !== -1 || low.indexOf("close") !== -1 || low.indexOf("hide") !== -1) {
+                var wasShowing = isShowing;
                 isShowing = false;
                 adRequestPending = false;
                 videoLoaded = false;
                 videoLoading = false;
-                if (rewardGrantedForShow) finishNativeGameAd();
-                else pendingFlightTankTarget = null;
+                if (wasShowing && !rewardGrantedForShow && Date.now() - lastShowAt > 2500) {
+                  giveRewardNow("after_" + name);
+                }
                 setTimeout(loadVideo, 300);
               }
             }
+
             if (window.cordova) {
-              if (typeof window.cordova.fireWindowEvent === "function") {
-                var origFireWin = window.cordova.fireWindowEvent;
-                window.cordova.fireWindowEvent = function (type, data) {
-                  if (String(type || "").toLowerCase().indexOf("reward") !== -1) {
+              ["fireWindowEvent", "fireDocumentEvent"].forEach(function (fnName) {
+                if (typeof window.cordova[fnName] === "function") {
+                  var orig = window.cordova[fnName];
+                  window.cordova[fnName] = function (type, data) {
                     handleAdEvent(type, data);
-                  }
-                  return origFireWin.apply(this, arguments);
-                };
-              }
-              if (typeof window.cordova.fireDocumentEvent === "function") {
-                var origFireDoc = window.cordova.fireDocumentEvent;
-                window.cordova.fireDocumentEvent = function (type, data) {
-                  if (String(type || "").toLowerCase().indexOf("reward") !== -1) {
-                    handleAdEvent(type, data);
-                  }
-                  return origFireDoc.apply(this, arguments);
-                };
-              }
+                    return orig.apply(this, arguments);
+                  };
+                }
+              });
             }
 
             function initAds() {
               var ads = getAds();
               if (!ads) {
-                setStatus("window.YandexAds = NULL");
+                setStatus("YandexAds=NULL");
                 return;
               }
               if (initialized || initializing) return;
               initializing = true;
-              setStatus("init " + REWARDED_BLOCK_ID + "...");
+              setStatus("init...");
               try {
                 var p = ads.init({ rewardedBlockId: REWARDED_BLOCK_ID });
                 if (p && typeof p.then === "function") {
@@ -273,7 +278,7 @@ jobs:
                 } else {
                   initialized = true;
                   initializing = false;
-                  setStatus("init sync ok");
+                  setStatus("init sync");
                   loadVideo();
                 }
               } catch (e) {
@@ -282,52 +287,56 @@ jobs:
               }
             }
 
-            function findAdButton(target) {
-              var node = target;
-              var depth = 0;
-              while (node && node !== document.body && depth < 5) {
-                var txt = (node.innerText || node.textContent || "").replace(/\s+/g, " ").trim();
-                if (txt.length <= 40 && (txt.indexOf("+1 Бак") !== -1 || txt.indexOf("+50 ТБ") !== -1 || txt.indexOf("+Бак") !== -1)) {
-                  return { el: node, txt: txt };
-                }
-                node = node.parentElement;
-                depth += 1;
-              }
-              return null;
-            }
+            function onCaptureTap(ev) {
+              var t = ev.target;
+              if (!t) return;
+              var el = t.closest ? t.closest("button, [id]") : t;
+              var id = el && el.id ? el.id : "";
+              var txt = ((el && (el.innerText || el.textContent)) || "").replace(/\s+/g, " ").trim().slice(0, 24);
 
-            function onUserTap(ev) {
-              if (allowFlightTankBypass) return;
-              var found = findAdButton(ev.target);
-              if (!found) return;
-
-              var isFlightTank = found.txt.indexOf("+Бак") !== -1 && found.txt.indexOf("+1 Бак") === -1;
-              setStatus("tap: " + found.txt + " loaded=" + videoLoaded + " init=" + initialized);
-
-              if (isFlightTank) {
+              if (id === "b-hyd" || (txt.indexOf("+Бак") !== -1 && txt.indexOf("+1 Бак") === -1)) {
                 ev.preventDefault();
                 ev.stopPropagation();
-                pendingFlightTankTarget = ev.target || found.el;
-              } else {
-                pendingFlightTankTarget = null;
+                if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+                if (ev.type !== "click") return;
+
+                var pk = window.__PK || window.PK;
+                if (!pk || !pk.save) return;
+                if (typeof pk.save.hyd !== "number" || pk.save.hyd < 0) pk.save.hyd = 0;
+                if (pk.save.hyd > 0) {
+                  pk.save.hyd -= 1;
+                  if (typeof pk.wSave === "function") pk.wSave();
+                  if (el) el.textContent = "🛢 +Бак (" + pk.save.hyd + ")";
+                  var hf = document.getElementById("hf");
+                  var bfl = document.getElementById("bfl");
+                  if (hf) hf.textContent = "100%";
+                  if (bfl) bfl.style.width = "100%";
+                  window.__pkRefuelFlag = true;
+                } else {
+                  window.__pkLastAdMode = "tank";
+                  window.__pkStartAd();
+                }
+                return;
               }
 
-              adRequestPending = true;
-              if (!initialized) {
-                initAds();
-              } else if (videoLoaded && !isShowing) {
-                triggerShowOnce();
-              } else {
-                loadVideo();
+              if (ev.type === "click" && (id || txt)) {
+                setStatus("click #" + (id || "-") + " '" + txt + "'");
               }
             }
-            new MutationObserver(function () { if (document.getElementById("pk-ad-timer") && !window.__pkOvSeen) { window.__pkOvSeen = true; if (window.__pkStartAd) window.__pkStartAd(); } else if (!document.getElementById("pk-ad-timer")) { window.__pkOvSeen = false; } }).observe(document.documentElement, { childList: true, subtree: true });
+
+            new MutationObserver(function () {
+              if (document.getElementById("pk-ad-timer") && !window.__pkOvSeen) {
+                window.__pkOvSeen = true;
+                window.__pkStartAd();
+              } else if (!document.getElementById("pk-ad-timer")) {
+                window.__pkOvSeen = false;
+              }
+            }).observe(document.documentElement, { childList: true, subtree: true });
 
             document.addEventListener("deviceready", initAds, false);
-                      document.addEventListener("pointerdown", onUserTap, true);
-            document.addEventListener("touchstart", onUserTap, true);
-
-            document.addEventListener("click", onUserTap, true);
+            document.addEventListener("pointerdown", onCaptureTap, true);
+            document.addEventListener("touchstart", onCaptureTap, true);
+            document.addEventListener("click", onCaptureTap, true);
           })();
           EOF
           node --check www/rsya-bridge.js
@@ -402,5 +411,3 @@ jobs:
         with:
           name: solar-probe-rsya-final
           path: build_app/out_release/*
- 
- 
