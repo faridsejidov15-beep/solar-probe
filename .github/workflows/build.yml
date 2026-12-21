@@ -119,7 +119,6 @@ jobs:
             var pausedByAd = false;
             var loadStartedAt = 0;
             var lastShowAt = 0;
-            var lastStatus = "v7-ready";
 
             function normalizeText(el) {
               return ((el && (el.textContent || el.innerText)) || "").replace(/\s+/g, " ").trim();
@@ -171,25 +170,6 @@ jobs:
               }, true);
             });
 
-            function renderStatus() {
-              if (!document.body) return;
-              var el = document.getElementById("pk-rsya-status");
-              if (!el) {
-                el = document.createElement("div");
-                el.id = "pk-rsya-status";
-                el.style.cssText = "position:fixed;left:6px;bottom:4px;z-index:2147483647;font-size:10px;line-height:1.2;color:#7dd3fc;background:rgba(2,6,23,0.75);padding:3px 6px;border-radius:5px;pointer-events:none;";
-                document.body.appendChild(el);
-              }
-              el.textContent = "RSYA: " + lastStatus;
-            }
-
-            function setStatus(msg) {
-              lastStatus = String(msg || "");
-              renderStatus();
-            }
-
-            setInterval(renderStatus, 400);
-
             function getAds() {
               return window.YandexAds || null;
             }
@@ -223,12 +203,11 @@ jobs:
               }, 220);
             }
 
-            function giveRewardNow(reason) {
+            function giveRewardNow() {
               if (rewardGrantedForShow) return;
               rewardGrantedForShow = true;
               adRequestPending = false;
               var mode = window.__pkLastAdMode || "tb50";
-              setStatus("ok:" + mode + "(" + reason + ")");
               if (typeof window.__pkGrantCurrentReward === "function") {
                 try { window.__pkGrantCurrentReward(mode); } catch (e) {}
               }
@@ -261,12 +240,11 @@ jobs:
               rewardGrantedForShow = false;
               lastShowAt = Date.now();
               pauseGameForAd();
-              setStatus("show:" + (window.__pkLastAdMode || "tb50"));
               try {
                 var p = ads.showRewardedVideo({});
                 if (p && typeof p.then === "function") {
                   p.then(function (res) {
-                    if (res && res.rewarded) giveRewardNow("promise");
+                    if (res && res.rewarded) giveRewardNow();
                   }).catch(function () {
                     isShowing = false;
                     resumeGameAfterAd();
@@ -288,8 +266,7 @@ jobs:
             };
 
             function handleAdEvent(type) {
-              var name = String(type || "");
-              var low = name.toLowerCase();
+              var low = String(type || "").toLowerCase();
               if (low.indexOf("didload") !== -1 || low === "rewardedloaded") {
                 videoLoading = false;
                 videoLoaded = true;
@@ -302,7 +279,7 @@ jobs:
                 resumeGameAfterAd();
                 setTimeout(loadVideo, 1500);
               } else if (low.indexOf("didreward") !== -1 || low.indexOf("earn") !== -1 || low === "rewarded") {
-                giveRewardNow(name);
+                giveRewardNow();
               } else if (low.indexOf("dismiss") !== -1 || low.indexOf("close") !== -1 || low.indexOf("hide") !== -1) {
                 var wasShowing = isShowing;
                 isShowing = false;
@@ -310,7 +287,7 @@ jobs:
                 videoLoaded = false;
                 videoLoading = false;
                 if (wasShowing && !rewardGrantedForShow && Date.now() - lastShowAt > 2500) {
-                  giveRewardNow("after_" + name);
+                  giveRewardNow();
                 }
                 resumeGameAfterAd();
                 setTimeout(loadVideo, 300);
@@ -339,7 +316,6 @@ jobs:
                   p.then(function () {
                     initialized = true;
                     initializing = false;
-                    setStatus("ready");
                     loadVideo();
                   }).catch(function () {
                     initializing = false;
@@ -347,7 +323,6 @@ jobs:
                 } else {
                   initialized = true;
                   initializing = false;
-                  setStatus("ready");
                   loadVideo();
                 }
               } catch (e) {
