@@ -51,7 +51,7 @@ jobs:
           target_costs = "const c1 = 40 + save.sh * 35, c2 = 40 + save.en * 35, c3 = 40 + save.fu * 35;"
           target_end1 = "if (win && PK.save.ch < 4 && PK.save.unl === PK.save.ch) PK.save.unl = PK.save.ch + 1;"
           target_end2 = "if (win && PK.save.ch < 4) PK.save.ch++;"
-          target_end3 = "ch.id === 4 ? 'НОВЫЙ РЕКОРДНЫЙ ВИТОК 🚀' : 'СЛЕДУЮЩА ГЛАВА ➔'"
+          target_end3 = "ch.id === 4 ?"
 
           for name, t in [
               ("playHonestAd", target_fn),
@@ -149,7 +149,7 @@ jobs:
           )
           src = src.replace(
               target_end3,
-              "ch.id === 24 ? 'НОВЫЙ РЕКОРДНЫЙ ВИТОК 🚀' : 'СЛЕДУЮЩА ГЛАВА ➔'",
+              "ch.id === 24 ?",
               1,
           )
 
