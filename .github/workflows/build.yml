@@ -119,35 +119,39 @@ jobs:
             var pausedByAd = false;
             var loadStartedAt = 0;
             var lastShowAt = 0;
-            var lastStatus = "v6-ready";
+            var lastStatus = "v7-ready";
 
-            function isFlightTankText(txt) {
-              return txt.length <= 24 && txt.indexOf("+Бак") !== -1 && txt.indexOf("+1 Бак") === -1;
+            function normalizeText(el) {
+              return ((el && (el.textContent || el.innerText)) || "").replace(/\s+/g, " ").trim();
             }
 
-            function getFlightTankCount(txt) {
-              var m = txt.match(/\((\d+)\)/);
-              return m ? parseInt(m[1], 10) : 0;
+            function isFlightTankButton(btn) {
+              var txt = normalizeText(btn);
+              return txt.length <= 32 && txt.indexOf("+Бак") !== -1 && txt.indexOf("+1 Бак") === -1;
+            }
+
+            function getFlightTankCount(btn) {
+              var txt = normalizeText(btn);
+              var m = txt.match(/\(\s*(\d+)\s*\)/);
+              return m ? parseInt(m[1], 10) : -1;
             }
 
             function syncFlightTankButton() {
-              var nodes = document.querySelectorAll("button, [role='button'], div, span");
-              for (var i = 0; i < nodes.length; i++) {
-                var el = nodes[i];
-                var txt = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
-                if (!isFlightTankText(txt)) continue;
-                var btn = el.closest ? el.closest("button, [role='button']") || el : el;
-                var count = getFlightTankCount(txt);
+              var btns = document.querySelectorAll("button, [role='button']");
+              for (var i = 0; i < btns.length; i++) {
+                var btn = btns[i];
+                if (!isFlightTankButton(btn)) continue;
+                var count = getFlightTankCount(btn);
                 btn.style.removeProperty("display");
                 btn.style.removeProperty("visibility");
-                if (count > 0) {
-                  btn.style.removeProperty("pointer-events");
-                  btn.style.opacity = "1";
-                  btn.disabled = false;
-                } else {
+                if (count === 0) {
                   btn.style.setProperty("pointer-events", "none", "important");
                   btn.style.opacity = "0.45";
                   btn.disabled = true;
+                } else {
+                  btn.style.removeProperty("pointer-events");
+                  btn.style.opacity = "1";
+                  btn.disabled = false;
                 }
               }
             }
@@ -156,11 +160,10 @@ jobs:
             ["pointerdown", "touchstart", "mousedown", "click"].forEach(function (evName) {
               document.addEventListener(evName, function (ev) {
                 var t = ev.target;
-                if (!t) return;
-                var box = t.closest ? t.closest("button, [role='button']") || t : t;
-                var txt = (box.innerText || box.textContent || "").replace(/\s+/g, " ").trim();
-                if (!isFlightTankText(txt)) return;
-                if (getFlightTankCount(txt) <= 0) {
+                if (!t || !t.closest) return;
+                var btn = t.closest("button, [role='button']");
+                if (!btn || !isFlightTankButton(btn)) return;
+                if (getFlightTankCount(btn) === 0) {
                   ev.preventDefault();
                   ev.stopPropagation();
                   if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
@@ -170,8 +173,6 @@ jobs:
 
             function renderStatus() {
               if (!document.body) return;
-              var pk = window.__PK || window.PK;
-              var hydCount = pk && pk.save && typeof pk.save.hyd === "number" ? pk.save.hyd : "?";
               var el = document.getElementById("pk-rsya-status");
               if (!el) {
                 el = document.createElement("div");
@@ -179,7 +180,7 @@ jobs:
                 el.style.cssText = "position:fixed;left:6px;bottom:4px;z-index:2147483647;font-size:10px;line-height:1.2;color:#7dd3fc;background:rgba(2,6,23,0.75);padding:3px 6px;border-radius:5px;pointer-events:none;";
                 document.body.appendChild(el);
               }
-              el.textContent = "RSYA: " + lastStatus + " | Баков: " + hydCount;
+              el.textContent = "RSYA: " + lastStatus;
             }
 
             function setStatus(msg) {
@@ -196,7 +197,7 @@ jobs:
             function findPauseButton() {
               var nodes = document.querySelectorAll("button, [role='button']");
               for (var i = 0; i < nodes.length; i++) {
-                var txt = (nodes[i].innerText || nodes[i].textContent || "").replace(/\s+/g, " ").trim();
+                var txt = normalizeText(nodes[i]);
                 if (txt.indexOf("Пауза") !== -1) return { el: nodes[i], state: "pause" };
                 if (txt.indexOf("Продолжить") !== -1 || txt === "Старт") return { el: nodes[i], state: "resume" };
               }
@@ -356,9 +357,9 @@ jobs:
 
             function onMenuClick(ev) {
               var t = ev.target;
-              if (!t) return;
-              var el = t.closest ? t.closest("button, [id]") : t;
-              var txt = ((el && (el.innerText || el.textContent)) || "").replace(/\s+/g, " ").trim();
+              if (!t || !t.closest) return;
+              var el = t.closest("button, [id]");
+              var txt = normalizeText(el);
               if (txt.indexOf("+1 Бак") !== -1) {
                 window.__pkLastAdMode = "tank1";
               } else if (txt.indexOf("+50 ТБ") !== -1) {
