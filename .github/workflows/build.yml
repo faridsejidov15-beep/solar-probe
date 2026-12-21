@@ -120,16 +120,42 @@ jobs:
             var pausedByAd = false;
             var loadStartedAt = 0;
             var lastShowAt = 0;
-            var lastStatus = "v4-ready";
+            var lastStatus = "v5-ready";
 
-            function injectHideFlightTankCss() {
-              if (!document.head || document.getElementById("pk-hide-flight-tank")) return;
-              var st = document.createElement("style");
-              st.id = "pk-hide-flight-tank";
-              st.textContent = "#b-hyd { display: none !important; visibility: hidden !important; pointer-events: none !important; }";
-              document.head.appendChild(st);
+            function isFlightTankText(txt) {
+              return txt.length <= 20 && txt.indexOf("+Бак") !== -1 && txt.indexOf("+1 Бак") === -1;
             }
-            setInterval(injectHideFlightTankCss, 300);
+
+            function hideAndLockFlightTank() {
+              var nodes = document.querySelectorAll("button, [role='button'], div, span");
+              for (var i = 0; i < nodes.length; i++) {
+                var el = nodes[i];
+                var txt = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+                if (isFlightTankText(txt)) {
+                  var btn = el.closest ? el.closest("button, [role='button']") || el : el;
+                  btn.style.setProperty("display", "none", "important");
+                  btn.style.setProperty("visibility", "hidden", "important");
+                  btn.style.setProperty("pointer-events", "none", "important");
+                  btn.disabled = true;
+                  btn.onclick = null;
+                }
+              }
+            }
+            setInterval(hideAndLockFlightTank, 150);
+
+            ["pointerdown", "touchstart", "mousedown", "click"].forEach(function (evName) {
+              document.addEventListener(evName, function (ev) {
+                var t = ev.target;
+                if (!t) return;
+                var box = t.closest ? t.closest("button, [role='button']") || t : t;
+                var txt = (box.innerText || box.textContent || "").replace(/\s+/g, " ").trim();
+                if (isFlightTankText(txt)) {
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+                }
+              }, true);
+            });
 
             function renderStatus() {
               if (!document.body) return;
@@ -390,7 +416,7 @@ jobs:
             keytool -genkeypair -v -keystore release.keystore \
               -alias "$KEY_ALIAS" \
               -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "$KS_PASS" -keypass "$KEY_PASS" \
+              -storepass "$KS_PASS" -keypass "$KS_PASS" \
               -dname "CN=SolarProbe, OU=Dev, O=SolarProbe, L=Moscow, S=Moscow, C=RU"
           fi
 
