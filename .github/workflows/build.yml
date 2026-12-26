@@ -1,4 +1,4 @@
-name: Build Snow Globe Evolution (AAB & APK)
+name: Build Snow Globe Evolution Final
 
 on:
   workflow_dispatch:
@@ -28,21 +28,42 @@ jobs:
 
       - name: Create clean Cordova project & unpack v1.0.4 www.zip
         run: |
+          pip install pillow --quiet
           npm install -g cordova@latest
           rm -rf build_app
           cordova create build_app com.seyidovgames.snowglobe "Snow Globe Evolution"
           rm -rf build_app/www/*
-          curl -L -o www_release.zip "https://github.com/faridsejidov15-beep/solar-probe/releases/download/v1.0.4/www.zip"
+          curl -L -o www_release.zip "https://github.com"
           unzip -q www_release.zip -d build_app/www
+          mkdir -p build_app/res/icon/android
           python3 - <<'PY'
           from pathlib import Path
+          from PIL import Image
           import re
+
+          icon_candidates = [p for p in Path(".").iterdir() if p.suffix.lower() in (".png", ".jpg", ".jpeg")]
+          if not icon_candidates:
+              raise FileNotFoundError("Icon image not found in repository root")
+          im = Image.open(icon_candidates[0]).convert("RGBA")
+          w, h = im.size
+          side = min(w, h)
+          left = (w - side) // 2
+          top = (h - side) // 2
+          im = im.crop((left, top, left + side, top + side)).resize((512, 512), Image.LANCZOS)
+          im.save("build_app/res/icon/android/icon.png", "PNG")
+
           cfg = Path("build_app/config.xml")
           txt = cfg.read_text(encoding="utf-8")
-          txt = re.sub(r'version="[^"]+"', 'version="1.0.4"', txt, count=1)
-          txt = txt.replace('<widget ', '<widget android-versionCode="10004" ', 1)
-          if 'android-targetSdkVersion' not in txt:
-              txt = txt.replace('</widget>', '    <preference name="android-minSdkVersion" value="24" />\n    <preference name="android-targetSdkVersion" value="35" />\n    <preference name="Orientation" value="portrait" />\n    <preference name="Fullscreen" value="true" />\n</widget>')
+          txt = re.sub(r'version="[^"]+"', 'version="1.0.5"', txt, count=1)
+          txt = txt.replace('<widget ', '<widget android-versionCode="10005" ', 1)
+          prefs = """
+              <preference name="android-minSdkVersion" value="24" />
+              <preference name="android-targetSdkVersion" value="35" />
+              <preference name="Orientation" value="landscape" />
+              <preference name="Fullscreen" value="true" />
+              <icon src="res/icon/android/icon.png" />
+          </widget>"""
+          txt = txt.replace('</widget>', prefs)
           cfg.write_text(txt, encoding="utf-8")
           PY
 
@@ -108,11 +129,29 @@ jobs:
               idx.write_text(html, encoding="utf-8")
           PY
 
-      - name: Add Android platform & Google Play Billing plugin
+      - name: Add Android platform, Billing plugin & enforce landscape + icons
         working-directory: build_app
         run: |
           cordova plugin add cordova-plugin-purchase@latest
           cordova platform add android@latest
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, shutil
+          manifest = Path("platforms/android/app/src/main/AndroidManifest.xml")
+          mtxt = manifest.read_text(encoding="utf-8")
+          if 'android:screenOrientation' in mtxt:
+              mtxt = re.sub(r'android:screenOrientation="[^"]+"', 'android:screenOrientation="sensorLandscape"', mtxt)
+          else:
+              mtxt = mtxt.replace('<activity ', '<activity android:screenOrientation="sensorLandscape" ', 1)
+          manifest.write_text(mtxt, encoding="utf-8")
+
+          res_dir = Path("platforms/android/app/src/main/res")
+          for p in res_dir.rglob("ic_launcher*.png"):
+              shutil.copy("res/icon/android/icon.png", p)
+          for p in res_dir.rglob("*.webp"):
+              if "ic_launcher" in p.name:
+                  p.unlink()
+          PY
 
       - name: Prepare signing keystore
         working-directory: build_app
@@ -161,5 +200,5 @@ jobs:
       - name: Upload AAB and APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: snow-globe-evolution-v1.0.4
+          name: snow-globe-evolution-v1.0.5
           path: build_app/out_release/*
