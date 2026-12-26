@@ -43,7 +43,7 @@ jobs:
           repo = "solar-probe"
           base = "https://" + f"github.com/{owner}/{repo}/releases/download"
           urllib.request.urlretrieve(f"{base}/v1.0.4/www.zip", "www_release.zip")
-          urllib.request.urlretrieve(f"{base}/1.0.2/release.jks", "build_app/release.keystore")
+          
           with zipfile.ZipFile("www_release.zip", "r") as zf:
               zf.extractall("build_app/www")
 
