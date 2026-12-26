@@ -78,8 +78,8 @@ jobs:
 
           cfg = Path("build_app/config.xml")
           txt = cfg.read_text(encoding="utf-8")
-          txt = re.sub(r'version="[^"]+"', 'version="1.0.15"', txt, count=1)
-          txt = txt.replace('<widget ', '<widget android-versionCode="10015" ', 1)
+          txt = re.sub(r'version="[^"]+"', 'version="1.0.16"', txt, count=1)
+          txt = txt.replace('<widget ', '<widget android-versionCode="10016" ', 1)
           prefs = '<preference name="android-minSdkVersion" value="24" />\n<preference name="android-targetSdkVersion" value="36" />\n<preference name="android-compileSdkVersion" value="36" />\n<preference name="Orientation" value="landscape" />\n<preference name="Fullscreen" value="true" />\n<preference name="AndroidWindowSplashScreenBackground" value="#091326" />\n<preference name="AndroidWindowSplashScreenAnimatedIcon" value="res/icon/android/icon.png" />\n<icon src="res/icon/android/icon.png" />\n</widget>'
           txt = txt.replace('</widget>', prefs)
           cfg.write_text(txt, encoding="utf-8")
@@ -352,11 +352,13 @@ jobs:
           cordova build android --release --no-prepare --buildConfig=build.json -- --packageType=apk --gradleArg=-PcdvTargetSdkVersion=36 --gradleArg=-PcdvCompileSdkVersion=36
           cordova build android --release --no-prepare --buildConfig=build.json -- --packageType=bundle --gradleArg=-PcdvTargetSdkVersion=36 --gradleArg=-PcdvCompileSdkVersion=36
           mkdir -p out_release
+          keytool -export -rfc -keystore release.keystore -alias snowglobe -storepass SnowGlobe2026 -file upload_certificate.pem
           cp platforms/android/app/build/outputs/apk/release/*.apk out_release/
+          cp upload_certificate.pem release.keystore out_release/
           cp platforms/android/app/build/outputs/bundle/release/*.aab out_release/
 
       - name: Upload AAB and APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: snow-globe-evolution-v1.0.15
+          name: snow-globe-evolution-v1.0.16
           path: build_app/out_release/*
