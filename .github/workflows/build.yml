@@ -59,21 +59,34 @@ jobs:
           top = (h - side) // 2
           im = im.crop((left, top, left + side, top + side)).resize((512, 512), Image.LANCZOS)
           im.save("build_app/res/icon/android/icon.png", "PNG")
+          im.save("build_app/www/app-icon.png", "PNG")
 
           cfg = Path("build_app/config.xml")
           txt = cfg.read_text(encoding="utf-8")
-          txt = re.sub(r'version="[^"]+"', 'version="1.0.7"', txt, count=1)
-          txt = txt.replace('<widget ', '<widget android-versionCode="10007" ', 1)
-          prefs = '<preference name="android-minSdkVersion" value="24" />\n<preference name="android-targetSdkVersion" value="35" />\n<preference name="Orientation" value="landscape" />\n<preference name="Fullscreen" value="true" />\n<icon src="res/icon/android/icon.png" />\n</widget>'
+          txt = re.sub(r'version="[^"]+"', 'version="1.0.8"', txt, count=1)
+          txt = txt.replace('<widget ', '<widget android-versionCode="10008" ', 1)
+          prefs = '<preference name="android-minSdkVersion" value="24" />\n<preference name="android-targetSdkVersion" value="35" />\n<preference name="Orientation" value="landscape" />\n<preference name="Fullscreen" value="true" />\n<preference name="SplashScreenBackgroundColor" value="#091326" />\n<icon src="res/icon/android/icon.png" />\n</widget>'
           txt = txt.replace('</widget>', prefs)
           cfg.write_text(txt, encoding="utf-8")
           PY
 
-      - name: Inject Google Play Billing bridge & VIP Premium IAP
+      - name: Inject Google Play Billing bridge, VIP IAP & Custom Splash
         working-directory: build_app
         run: |
           cat > www/play-billing-bridge.js <<'EOF'
           (function () {
+            // 1. Custom winter splash overlay hiding GDevelop robot
+            const splash = document.createElement('div');
+            splash.id = 'sg-custom-splash';
+            splash.style.cssText = 'position:fixed;inset:0;z-index:999999;background:radial-gradient(circle at center,#122b56 0%,#060d1f 100%);display:flex;flex-direction:column;align-items:center;justify-content:center;transition:opacity 0.45s ease;pointer-events:none;';
+            splash.innerHTML = '<img src="app-icon.png" style="width:130px;height:130px;border-radius:50%;box-shadow:0 0 35px rgba(96,165,250,0.65);margin-bottom:18px;" /><div style="color:#e0f2fe;font-family:sans-serif;font-size:20px;font-weight:800;letter-spacing:0.5px;">Snow Globe Evolution</div>';
+            document.documentElement.appendChild(splash);
+            setTimeout(() => {
+              splash.style.opacity = '0';
+              setTimeout(() => splash.remove(), 500);
+            }, 2200);
+
+            // 2. Google Play Billing setup
             function initStore() {
               if (!window.CdvPurchase || !window.CdvPurchase.store) return;
               const { store, ProductType, Platform } = window.CdvPurchase;
@@ -117,22 +130,30 @@ jobs:
             }
             document.addEventListener('deviceready', initStore, false);
 
+            // 3. Intercept Premium button by text/symbol and route to vip_premium IAP
+            function isPremiumTrigger(el) {
+              if (!el) return false;
+              const node = el.closest ? el.closest('button, div, span') : el;
+              if (!node) return false;
+              const txt = (node.textContent || '').trim();
+              if (!txt || txt.length > 45) return false;
+              return /премиум|premium|vip|👑/i.test(txt) && !/активен|active/i.test(txt);
+            }
+
             document.addEventListener('click', function (e) {
-              const btn = e.target && e.target.closest ? e.target.closest('#sg-prem-btn, [data-premium-btn]') : null;
-              if (!btn) return;
-              if (localStorage.getItem('sg_premium_v1') === '1') return;
+              if (!isPremiumTrigger(e.target)) return;
+              if (localStorage.getItem('sg_vip_paid') === '1') return;
               e.preventDefault();
               e.stopImmediatePropagation();
               if (typeof window.ygPurchase === 'function') {
                 window.ygPurchase('vip_premium', function () {
-                  localStorage.setItem('sg_premium_v1', '1');
-                  btn.textContent = '👑 VIP ACTIVE';
-                  location.reload();
+                  localStorage.setItem('sg_vip_paid', '1');
+                  alert('VIP Premium activated!');
                 }, function () {
-                  alert('Google Play Billing: available after store listing activation.');
+                  alert('Google Play Billing: available once store products are published.');
                 });
               } else {
-                alert('Google Play Billing: available after store listing activation.');
+                alert('Google Play Billing: available once store products are published.');
               }
             }, true);
           })();
@@ -237,5 +258,5 @@ jobs:
       - name: Upload AAB and APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: snow-globe-evolution-v1.0.7
+          name: snow-globe-evolution-v1.0.8
           path: build_app/out_release/*
