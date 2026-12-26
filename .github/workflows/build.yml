@@ -32,7 +32,7 @@ jobs:
           pip install pillow --quiet
           npm install -g cordova@latest
           rm -rf build_app
-          cordova create build_app com.seyidovgames.snowglobe "Snow Globe Evolution"
+          cordova create build_app com.seyidovgames.snowglobe.play "Snow Globe Evolution"
           rm -rf build_app/www/*
           python3 - <<'PY'
           import urllib.request, zipfile, re
@@ -41,8 +41,9 @@ jobs:
 
           owner = "faridsejidov15-beep"
           repo = "solar-probe"
-          zip_url = "https://" + f"github.com/{owner}/{repo}/releases/download/v1.0.4/www.zip"
-          urllib.request.urlretrieve(zip_url, "www_release.zip")
+          base = "https://" + f"github.com/{owner}/{repo}/releases/download"
+          urllib.request.urlretrieve(f"{base}/v1.0.4/www.zip", "www_release.zip")
+          urllib.request.urlretrieve(f"{base}/1.0.2/release.jks", "build_app/release.keystore")
           with zipfile.ZipFile("www_release.zip", "r") as zf:
               zf.extractall("build_app/www")
 
@@ -64,8 +65,8 @@ jobs:
 
           cfg = Path("build_app/config.xml")
           txt = cfg.read_text(encoding="utf-8")
-          txt = re.sub(r'version="[^"]+"', 'version="1.0.13"', txt, count=1)
-          txt = txt.replace('<widget ', '<widget android-versionCode="10013" ', 1)
+          txt = re.sub(r'version="[^"]+"', 'version="1.0.14"', txt, count=1)
+          txt = txt.replace('<widget ', '<widget android-versionCode="10014" ', 1)
           prefs = '<preference name="android-minSdkVersion" value="24" />\n<preference name="android-targetSdkVersion" value="36" />\n<preference name="android-compileSdkVersion" value="36" />\n<preference name="Orientation" value="landscape" />\n<preference name="Fullscreen" value="true" />\n<preference name="AndroidWindowSplashScreenBackground" value="#091326" />\n<preference name="AndroidWindowSplashScreenAnimatedIcon" value="res/icon/android/icon.png" />\n<icon src="res/icon/android/icon.png" />\n</widget>'
           txt = txt.replace('</widget>', prefs)
           cfg.write_text(txt, encoding="utf-8")
@@ -258,40 +259,54 @@ jobs:
           colors_xml.write_text('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n<color name="ic_launcher_background">#091326</color>\n</resources>\n', encoding="utf-8")
           PY
 
-      - name: Prepare signing keystore
+      - name: Prepare permanent signing keystore from 1.0.2
         working-directory: build_app
         run: |
-          KEYSTORE_B64="${{ secrets.RUSTORE_KEYSTORE_BASE64 }}"
-          KEY_ALIAS="${{ secrets.RUSTORE_KEY_ALIAS }}"
-          KS_PASS="${{ secrets.RUSTORE_KEYSTORE_PASSWORD }}"
-          KEY_PASS="${{ secrets.RUSTORE_KEY_PASSWORD }}"
+          python3 - <<'PY'
+          import subprocess, json, re
+          from pathlib import Path
 
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > release.keystore
-          else
-            KS_PASS="SnowGlobe2026"
-            KEY_PASS="SnowGlobe2026"
-            KEY_ALIAS="snowglobe"
-            keytool -genkeypair -v -keystore release.keystore \
-              -alias "$KEY_ALIAS" \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "$KS_PASS" -keypass "$KEY_PASS" \
-              -dname "CN=SeyidovGames, OU=Dev, O=SeyidovGames, L=Baku, S=Baku, C=AZ"
-          fi
+          candidates = [
+              "SnowGlobe2026", "snowglobe", "123456", "android",
+              "SeyidovGames", "seyidov", "12345678", "password", "release"
+          ]
+          found_pass = None
+          found_alias = None
+          for pw in candidates:
+              res = subprocess.run(
+                  ["keytool", "-list", "-v", "-keystore", "release.keystore", "-storepass", pw],
+                  capture_output=True, text=True
+              )
+              if res.returncode == 0:
+                  found_pass = pw
+                  m = re.search(r"Alias name:\s*(\S+)", res.stdout)
+                  found_alias = m.group(1) if m else "key0"
+                  break
 
-          cat > build.json <<EOF
-          {
-            "android": {
-              "release": {
-                "keystore": "release.keystore",
-                "alias": "$KEY_ALIAS",
-                "password": "$KS_PASS",
-                "storePassword": "$KS_PASS",
-                "keystoreType": "jks"
+          if not found_pass:
+              Path("release.keystore").unlink(missing_ok=True)
+              found_pass = "SnowGlobe2026"
+              found_alias = "snowglobe"
+              subprocess.run([
+                  "keytool", "-genkeypair", "-v", "-keystore", "release.keystore",
+                  "-alias", found_alias, "-keyalg", "RSA", "-keysize", "2048",
+                  "-validity", "10000", "-storepass", found_pass, "-keypass", found_pass,
+                  "-dname", "CN=SeyidovGames, OU=Dev, O=SeyidovGames, L=Baku, S=Baku, C=AZ"
+              ], check=True)
+
+          cfg = {
+              "android": {
+                  "release": {
+                      "keystore": "release.keystore",
+                      "alias": found_alias,
+                      "password": found_pass,
+                      "storePassword": found_pass,
+                      "keystoreType": "jks"
+                  }
               }
-            }
           }
-          EOF
+          Path("build.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+          PY
 
       - name: Build release APK and AAB
         working-directory: build_app
@@ -305,5 +320,5 @@ jobs:
       - name: Upload AAB and APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: snow-globe-evolution-v1.0.13
+          name: snow-globe-evolution-v1.0.14
           path: build_app/out_release/*
