@@ -63,9 +63,9 @@ jobs:
 
           cfg = Path("build_app/config.xml")
           txt = cfg.read_text(encoding="utf-8")
-          txt = re.sub(r'version="[^"]+"', 'version="1.0.8"', txt, count=1)
-          txt = txt.replace('<widget ', '<widget android-versionCode="10008" ', 1)
-          prefs = '<preference name="android-minSdkVersion" value="24" />\n<preference name="android-targetSdkVersion" value="35" />\n<preference name="Orientation" value="landscape" />\n<preference name="Fullscreen" value="true" />\n<preference name="SplashScreenBackgroundColor" value="#091326" />\n<icon src="res/icon/android/icon.png" />\n</widget>'
+          txt = re.sub(r'version="[^"]+"', 'version="1.0.9"', txt, count=1)
+          txt = txt.replace('<widget ', '<widget android-versionCode="10009" ', 1)
+          prefs = '<preference name="android-minSdkVersion" value="24" />\n<preference name="android-targetSdkVersion" value="35" />\n<preference name="Orientation" value="landscape" />\n<preference name="Fullscreen" value="true" />\n<preference name="AndroidWindowSplashScreenBackground" value="#091326" />\n<preference name="AndroidWindowSplashScreenAnimatedIcon" value="res/icon/android/icon.png" />\n<icon src="res/icon/android/icon.png" />\n</widget>'
           txt = txt.replace('</widget>', prefs)
           cfg.write_text(txt, encoding="utf-8")
           PY
@@ -75,7 +75,7 @@ jobs:
         run: |
           cat > www/play-billing-bridge.js <<'EOF'
           (function () {
-            // 1. Custom winter splash overlay hiding GDevelop robot
+            // 1. Custom winter splash overlay
             const splash = document.createElement('div');
             splash.id = 'sg-custom-splash';
             splash.style.cssText = 'position:fixed;inset:0;z-index:999999;background:radial-gradient(circle at center,#122b56 0%,#060d1f 100%);display:flex;flex-direction:column;align-items:center;justify-content:center;transition:opacity 0.45s ease;pointer-events:none;';
@@ -130,32 +130,38 @@ jobs:
             }
             document.addEventListener('deviceready', initStore, false);
 
-            // 3. Intercept Premium button by text/symbol and route to vip_premium IAP
+            // 3. Block pointerdown/touchstart/click on Premium button and require vip_premium IAP
             function isPremiumTrigger(el) {
               if (!el) return false;
               const node = el.closest ? el.closest('button, div, span') : el;
               if (!node) return false;
               const txt = (node.textContent || '').trim();
-              if (!txt || txt.length > 45) return false;
+              if (!txt || txt.length > 50) return false;
               return /премиум|premium|vip|👑/i.test(txt) && !/активен|active/i.test(txt);
             }
 
-            document.addEventListener('click', function (e) {
-              if (!isPremiumTrigger(e.target)) return;
-              if (localStorage.getItem('sg_vip_paid') === '1') return;
-              e.preventDefault();
-              e.stopImmediatePropagation();
-              if (typeof window.ygPurchase === 'function') {
-                window.ygPurchase('vip_premium', function () {
-                  localStorage.setItem('sg_vip_paid', '1');
-                  alert('VIP Premium activated!');
-                }, function () {
+            let vipBusy = false;
+            ['pointerdown', 'touchstart', 'mousedown', 'click'].forEach(evtName => {
+              document.addEventListener(evtName, function (e) {
+                if (!isPremiumTrigger(e.target)) return;
+                if (localStorage.getItem('sg_vip_paid') === '1') return;
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                if (evtName !== 'click' || vipBusy) return;
+                vipBusy = true;
+                setTimeout(() => { vipBusy = false; }, 1200);
+                if (typeof window.ygPurchase === 'function') {
+                  window.ygPurchase('vip_premium', function () {
+                    localStorage.setItem('sg_vip_paid', '1');
+                    alert('VIP Premium activated!');
+                  }, function () {
+                    alert('Google Play Billing: available once store products are published.');
+                  });
+                } else {
                   alert('Google Play Billing: available once store products are published.');
-                });
-              } else {
-                alert('Google Play Billing: available once store products are published.');
-              }
-            }, true);
+                }
+              }, true);
+            });
           })();
           EOF
           python3 - <<'PY'
@@ -179,7 +185,7 @@ jobs:
           cordova platform add android@latest
           cordova prepare android
 
-      - name: Enforce landscape & replace Adaptive Vector Icon with Snow Globe
+      - name: Enforce landscape & replace Splash/Icon assets
         working-directory: build_app
         run: |
           python3 - <<'PY'
@@ -194,13 +200,16 @@ jobs:
           manifest.write_text(mtxt, encoding="utf-8")
 
           res_dir = Path("platforms/android/app/src/main/res")
-          for xml_vec in res_dir.rglob("ic_launcher_foreground.xml"):
+          for xml_vec in res_dir.rglob("*ic_launcher_foreground*.xml"):
               xml_vec.unlink()
           for p in res_dir.rglob("*ic_launcher*"):
               if p.suffix.lower() in (".png", ".webp"):
                   shutil.copy("res/icon/android/icon.png", p.with_suffix(".png"))
                   if p.suffix.lower() == ".webp":
                       p.unlink()
+          for p in res_dir.rglob("*splash*"):
+              if p.suffix.lower() in (".png", ".webp"):
+                  shutil.copy("res/icon/android/icon.png", p.with_suffix(".png"))
           mipmap_v26 = res_dir / "mipmap-anydpi-v26"
           mipmap_v26.mkdir(parents=True, exist_ok=True)
           adaptive_xml = '<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://android.com">\n<background android:drawable="@color/ic_launcher_background"/>\n<foreground android:drawable="@mipmap/ic_launcher"/>\n</adaptive-icon>\n'
@@ -258,5 +267,5 @@ jobs:
       - name: Upload AAB and APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: snow-globe-evolution-v1.0.8
+          name: snow-globe-evolution-v1.0.9
           path: build_app/out_release/*
