@@ -33,19 +33,26 @@ jobs:
           rm -rf build_app
           cordova create build_app com.seyidovgames.snowglobe "Snow Globe Evolution"
           rm -rf build_app/www/*
-          REPO="faridsejidov15-beep/solar-probe"
-          curl -L -o www_release.zip "https://github.com/${REPO}/releases/download/v1.0.4/www.zip"
-          unzip -q www_release.zip -d build_app/www
-          mkdir -p build_app/res/icon/android
           python3 - <<'PY'
+          import urllib.request, zipfile, re
           from pathlib import Path
           from PIL import Image
-          import re
 
+          owner = "faridsejidov15-beep"
+          repo = "solar-probe"
+          zip_url = "https://" + f"github.com/{owner}/{repo}/releases/download/v1.0.4/www.zip"
+          urllib.request.urlretrieve(zip_url, "www_release.zip")
+          with zipfile.ZipFile("www_release.zip", "r") as zf:
+              zf.extractall("build_app/www")
+
+          Path("build_app/res/icon/android").mkdir(parents=True, exist_ok=True)
           icon_candidates = [p for p in Path(".").iterdir() if p.suffix.lower() in (".png", ".jpg", ".jpeg")]
           if not icon_candidates:
               raise FileNotFoundError("Icon image not found in repository root")
           im = Image.open(icon_candidates[0]).convert("RGBA")
+          bbox = im.getbbox()
+          if bbox:
+              im = im.crop(bbox)
           w, h = im.size
           side = min(w, h)
           left = (w - side) // 2
@@ -55,14 +62,14 @@ jobs:
 
           cfg = Path("build_app/config.xml")
           txt = cfg.read_text(encoding="utf-8")
-          txt = re.sub(r'version="[^"]+"', 'version="1.0.6"', txt, count=1)
-          txt = txt.replace('<widget ', '<widget android-versionCode="10006" ', 1)
+          txt = re.sub(r'version="[^"]+"', 'version="1.0.7"', txt, count=1)
+          txt = txt.replace('<widget ', '<widget android-versionCode="10007" ', 1)
           prefs = '<preference name="android-minSdkVersion" value="24" />\n<preference name="android-targetSdkVersion" value="35" />\n<preference name="Orientation" value="landscape" />\n<preference name="Fullscreen" value="true" />\n<icon src="res/icon/android/icon.png" />\n</widget>'
           txt = txt.replace('</widget>', prefs)
           cfg.write_text(txt, encoding="utf-8")
           PY
 
-      - name: Inject Google Play Billing bridge
+      - name: Inject Google Play Billing bridge & VIP Premium IAP
         working-directory: build_app
         run: |
           cat > www/play-billing-bridge.js <<'EOF'
@@ -71,13 +78,14 @@ jobs:
               if (!window.CdvPurchase || !window.CdvPurchase.store) return;
               const { store, ProductType, Platform } = window.CdvPurchase;
               const skus = [
+                'vip_premium',
                 'pack_7000','pack_12000','pack_20000','pack_36000','pack_62000',
                 'pack_105000','pack_160000','pack_240000','pack_450000','pack_900000',
                 'donate_49','donate_199','donate_499','donate_999','donate_1999'
               ];
               store.register(skus.map(id => ({
                 id,
-                type: ProductType.CONSUMABLE,
+                type: id === 'vip_premium' ? ProductType.NON_CONSUMABLE : ProductType.CONSUMABLE,
                 platform: Platform.GOOGLE_PLAY
               })));
               store.when().approved(tx => tx.finish());
@@ -88,7 +96,7 @@ jobs:
                   const product = store.get(sku, Platform.GOOGLE_PLAY);
                   const offer = product && product.getOffer();
                   if (!offer) {
-                    if (onError) onError('Product not loaded yet');
+                    if (onError) onError('Google Play Store not ready');
                     return;
                   }
                   const handler = (tx) => {
@@ -108,6 +116,25 @@ jobs:
               };
             }
             document.addEventListener('deviceready', initStore, false);
+
+            document.addEventListener('click', function (e) {
+              const btn = e.target && e.target.closest ? e.target.closest('#sg-prem-btn, [data-premium-btn]') : null;
+              if (!btn) return;
+              if (localStorage.getItem('sg_premium_v1') === '1') return;
+              e.preventDefault();
+              e.stopImmediatePropagation();
+              if (typeof window.ygPurchase === 'function') {
+                window.ygPurchase('vip_premium', function () {
+                  localStorage.setItem('sg_premium_v1', '1');
+                  btn.textContent = '👑 VIP ACTIVE';
+                  location.reload();
+                }, function () {
+                  alert('Google Play Billing: available after store listing activation.');
+                });
+              } else {
+                alert('Google Play Billing: available after store listing activation.');
+              }
+            }, true);
           })();
           EOF
           python3 - <<'PY'
@@ -210,5 +237,5 @@ jobs:
       - name: Upload AAB and APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: snow-globe-evolution-v1.0.6
+          name: snow-globe-evolution-v1.0.7
           path: build_app/out_release/*
