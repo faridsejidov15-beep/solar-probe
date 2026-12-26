@@ -63,8 +63,8 @@ jobs:
 
           cfg = Path("build_app/config.xml")
           txt = cfg.read_text(encoding="utf-8")
-          txt = re.sub(r'version="[^"]+"', 'version="1.0.11"', txt, count=1)
-          txt = txt.replace('<widget ', '<widget android-versionCode="10011" ', 1)
+          txt = re.sub(r'version="[^"]+"', 'version="1.0.12"', txt, count=1)
+          txt = txt.replace('<widget ', '<widget android-versionCode="10012" ', 1)
           prefs = '<preference name="android-minSdkVersion" value="24" />\n<preference name="android-targetSdkVersion" value="35" />\n<preference name="Orientation" value="landscape" />\n<preference name="Fullscreen" value="true" />\n<preference name="AndroidWindowSplashScreenBackground" value="#091326" />\n<preference name="AndroidWindowSplashScreenAnimatedIcon" value="res/icon/android/icon.png" />\n<icon src="res/icon/android/icon.png" />\n</widget>'
           txt = txt.replace('</widget>', prefs)
           cfg.write_text(txt, encoding="utf-8")
@@ -148,11 +148,10 @@ jobs:
             }
             document.addEventListener('deviceready', initStore, false);
 
-            // 3. Intercept top-right Premium button zone on GDevelop canvas
+            // 3. Intercept top-right Premium button zone ONLY when clicking directly on GDevelop canvas
             function isTopRightPremiumZone(e) {
               if (localStorage.getItem('sg_vip_paid') === '1') return false;
-              const shopModal = document.getElementById('sg-shop-overlay') || document.querySelector('[id*="shop"]');
-              if (shopModal && shopModal.style && shopModal.style.display !== 'none' && shopModal.offsetHeight > 120) return false;
+              if (!e.target || e.target.tagName !== 'CANVAS') return false;
               let cx = e.clientX, cy = e.clientY;
               if (e.touches && e.touches[0]) {
                 cx = e.touches[0].clientX;
@@ -164,8 +163,12 @@ jobs:
               if (typeof cx !== 'number' || typeof cy !== 'number') return false;
               const w = window.innerWidth || 1;
               const h = window.innerHeight || 1;
-              return (cx >= w * 0.66 && cx <= w * 0.99 && cy >= 0 && cy <= h * 0.14);
+              return (cx >= w * 0.72 && cx <= w * 0.99 && cy >= 0 && cy <= h * 0.13);
             }
+
+            const msgWait = (navigator.language || '').toLowerCase().startsWith('ru')
+              ? '👑 VIP Премиум: покупка станет доступна сразу после публикации в Google Play.'
+              : '👑 VIP Premium: available via Google Play Store after release.';
 
             let vipBusy = false;
             ['pointerdown', 'touchstart', 'mousedown', 'pointerup', 'touchend', 'mouseup', 'click'].forEach(evtName => {
@@ -179,12 +182,12 @@ jobs:
                   if (typeof window.ygPurchase === 'function') {
                     window.ygPurchase('vip_premium', function () {
                       localStorage.setItem('sg_vip_paid', '1');
-                      alert('VIP Premium activated! Tap the Crown button once to enable.');
+                      alert('👑 VIP Premium activated!');
                     }, function () {
-                      alert('👑 VIP Premium: available via Google Play Store after release.');
+                      alert(msgWait);
                     });
                   } else {
-                    alert('👑 VIP Premium: available via Google Play Store after release.');
+                    alert(msgWait);
                   }
                 }
               }, true);
@@ -294,5 +297,5 @@ jobs:
       - name: Upload AAB and APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: snow-globe-evolution-v1.0.11
+          name: snow-globe-evolution-v1.0.12
           path: build_app/out_release/*
