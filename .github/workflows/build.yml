@@ -61,29 +61,16 @@ jobs:
           im.save("build_app/res/icon/android/icon.png", "PNG")
           im.save("build_app/www/app-icon.png", "PNG")
 
-          # Patch shop.js directly so Premium requires vip_premium IAP instead of 3 free clicks
-          shop_file = Path("build_app/www/shop.js")
-          if shop_file.exists():
-              stxt = shop_file.read_text(encoding="utf-8")
-              stxt = re.sub(
-                  r'ygShowRewarded\s*\(\s*function\s*\(\)\s*\{[^}]*premAds[^}]*\}[^)]*\)',
-                  'ygPurchase("vip_premium", function(){ state.premium = true; save(); renderHud(); })',
-                  stxt,
-                  flags=re.S
-              )
-              stxt = stxt.replace('premAds >= 3', 'premAds >= 999999')
-              shop_file.write_text(stxt, encoding="utf-8")
-
           cfg = Path("build_app/config.xml")
           txt = cfg.read_text(encoding="utf-8")
-          txt = re.sub(r'version="[^"]+"', 'version="1.0.10"', txt, count=1)
-          txt = txt.replace('<widget ', '<widget android-versionCode="10010" ', 1)
+          txt = re.sub(r'version="[^"]+"', 'version="1.0.11"', txt, count=1)
+          txt = txt.replace('<widget ', '<widget android-versionCode="10011" ', 1)
           prefs = '<preference name="android-minSdkVersion" value="24" />\n<preference name="android-targetSdkVersion" value="35" />\n<preference name="Orientation" value="landscape" />\n<preference name="Fullscreen" value="true" />\n<preference name="AndroidWindowSplashScreenBackground" value="#091326" />\n<preference name="AndroidWindowSplashScreenAnimatedIcon" value="res/icon/android/icon.png" />\n<icon src="res/icon/android/icon.png" />\n</widget>'
           txt = txt.replace('</widget>', prefs)
           cfg.write_text(txt, encoding="utf-8")
           PY
 
-      - name: Inject Google Play Billing bridge, VIP IAP & Splash Progress Bar
+      - name: Inject Google Play Billing bridge, VIP Canvas Guard & Splash Progress Bar
         working-directory: build_app
         run: |
           cat > www/play-billing-bridge.js <<'EOF'
@@ -161,35 +148,44 @@ jobs:
             }
             document.addEventListener('deviceready', initStore, false);
 
-            // 3. Intercept Premium button by text/symbol and route to vip_premium IAP
-            function isPremiumTrigger(el) {
-              if (!el) return false;
-              const node = el.closest ? el.closest('button, div, span') : el;
-              if (!node) return false;
-              const txt = (node.textContent || '').trim();
-              if (!txt || txt.length > 50) return false;
-              return /премиум|premium|vip|👑/i.test(txt) && !/активен|active/i.test(txt);
+            // 3. Intercept top-right Premium button zone on GDevelop canvas
+            function isTopRightPremiumZone(e) {
+              if (localStorage.getItem('sg_vip_paid') === '1') return false;
+              const shopModal = document.getElementById('sg-shop-overlay') || document.querySelector('[id*="shop"]');
+              if (shopModal && shopModal.style && shopModal.style.display !== 'none' && shopModal.offsetHeight > 120) return false;
+              let cx = e.clientX, cy = e.clientY;
+              if (e.touches && e.touches[0]) {
+                cx = e.touches[0].clientX;
+                cy = e.touches[0].clientY;
+              } else if (e.changedTouches && e.changedTouches[0]) {
+                cx = e.changedTouches[0].clientX;
+                cy = e.changedTouches[0].clientY;
+              }
+              if (typeof cx !== 'number' || typeof cy !== 'number') return false;
+              const w = window.innerWidth || 1;
+              const h = window.innerHeight || 1;
+              return (cx >= w * 0.66 && cx <= w * 0.99 && cy >= 0 && cy <= h * 0.14);
             }
 
             let vipBusy = false;
-            ['pointerdown', 'touchstart', 'mousedown', 'click'].forEach(evtName => {
-              document.addEventListener(evtName, function (e) {
-                if (!isPremiumTrigger(e.target)) return;
-                if (localStorage.getItem('sg_vip_paid') === '1') return;
+            ['pointerdown', 'touchstart', 'mousedown', 'pointerup', 'touchend', 'mouseup', 'click'].forEach(evtName => {
+              window.addEventListener(evtName, function (e) {
+                if (!isTopRightPremiumZone(e)) return;
                 e.preventDefault();
                 e.stopImmediatePropagation();
-                if (evtName !== 'click' || vipBusy) return;
-                vipBusy = true;
-                setTimeout(() => { vipBusy = false; }, 1200);
-                if (typeof window.ygPurchase === 'function') {
-                  window.ygPurchase('vip_premium', function () {
-                    localStorage.setItem('sg_vip_paid', '1');
-                    alert('VIP Premium activated!');
-                  }, function () {
-                    alert('Google Play Billing: available once store products are published.');
-                  });
-                } else {
-                  alert('Google Play Billing: available once store products are published.');
+                if ((evtName === 'pointerup' || evtName === 'touchend' || evtName === 'click') && !vipBusy) {
+                  vipBusy = true;
+                  setTimeout(() => { vipBusy = false; }, 1200);
+                  if (typeof window.ygPurchase === 'function') {
+                    window.ygPurchase('vip_premium', function () {
+                      localStorage.setItem('sg_vip_paid', '1');
+                      alert('VIP Premium activated! Tap the Crown button once to enable.');
+                    }, function () {
+                      alert('👑 VIP Premium: available via Google Play Store after release.');
+                    });
+                  } else {
+                    alert('👑 VIP Premium: available via Google Play Store after release.');
+                  }
                 }
               }, true);
             });
@@ -298,5 +294,5 @@ jobs:
       - name: Upload AAB and APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: snow-globe-evolution-v1.0.10
+          name: snow-globe-evolution-v1.0.11
           path: build_app/out_release/*
