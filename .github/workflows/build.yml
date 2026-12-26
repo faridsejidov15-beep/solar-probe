@@ -35,15 +35,14 @@ jobs:
           cordova create build_app com.seyidovgames.snowglobe.play "Snow Globe Evolution"
           rm -rf build_app/www/*
           python3 - <<'PY'
-          import urllib.request, zipfile, re
+          import urllib.request, zipfile, re, json
           from pathlib import Path
           from PIL import Image
 
           owner = "faridsejidov15-beep"
           repo = "solar-probe"
-          base = "https://" + f"github.com/{owner}/{repo}/releases/download"
-          urllib.request.urlretrieve(f"{base}/v1.0.4/www.zip", "www_release.zip")
-          
+          zip_url = "https://" + f"github.com/{owner}/{repo}/releases/download/v1.0.4/www.zip"
+          urllib.request.urlretrieve(zip_url, "www_release.zip")
           with zipfile.ZipFile("www_release.zip", "r") as zf:
               zf.extractall("build_app/www")
 
@@ -63,16 +62,30 @@ jobs:
           im.save("build_app/res/icon/android/icon.png", "PNG")
           im.save("build_app/www/app-icon.png", "PNG")
 
+          # Extract all exact SKU IDs from shop.js and save to skus.json
+          found_skus = {
+              'vip_premium',
+              'pack_7000','pack_12000','pack_20000','pack_36000','pack_62000',
+              'pack_105000','pack_160000','pack_240000','pack_450000','pack_900000',
+              'donate_49','donate_199','donate_499','donate_999','donate_1999'
+          }
+          shop_file = Path("build_app/www/shop.js")
+          if shop_file.exists():
+              stxt = shop_file.read_text(encoding="utf-8")
+              for m in re.findall(r'["\']((?:pack|donate|vip)_[a-zA-Z0-9_]+)["\']', stxt):
+                  found_skus.add(m)
+          Path("build_app/www/skus.json").write_text(json.dumps(sorted(found_skus)), encoding="utf-8")
+
           cfg = Path("build_app/config.xml")
           txt = cfg.read_text(encoding="utf-8")
-          txt = re.sub(r'version="[^"]+"', 'version="1.0.14"', txt, count=1)
-          txt = txt.replace('<widget ', '<widget android-versionCode="10014" ', 1)
+          txt = re.sub(r'version="[^"]+"', 'version="1.0.15"', txt, count=1)
+          txt = txt.replace('<widget ', '<widget android-versionCode="10015" ', 1)
           prefs = '<preference name="android-minSdkVersion" value="24" />\n<preference name="android-targetSdkVersion" value="36" />\n<preference name="android-compileSdkVersion" value="36" />\n<preference name="Orientation" value="landscape" />\n<preference name="Fullscreen" value="true" />\n<preference name="AndroidWindowSplashScreenBackground" value="#091326" />\n<preference name="AndroidWindowSplashScreenAnimatedIcon" value="res/icon/android/icon.png" />\n<icon src="res/icon/android/icon.png" />\n</widget>'
           txt = txt.replace('</widget>', prefs)
           cfg.write_text(txt, encoding="utf-8")
           PY
 
-      - name: Inject Google Play Billing bridge, VIP Canvas Guard & Splash Progress Bar
+      - name: Inject Google Play Billing bridge, Shop Auto-Hook, Rewarded Timer & Splash
         working-directory: build_app
         run: |
           cat > www/play-billing-bridge.js <<'EOF'
@@ -106,16 +119,69 @@ jobs:
               }
             }, 95);
 
-            // 2. Google Play Billing setup
-            function initStore() {
+            // 2. Rewarded bonus bridge (3-second bonus timer)
+            window.ygShowRewarded = function (onReward, onClose) {
+              setTimeout(function () {
+                if (typeof onReward === 'function') onReward();
+                if (typeof onClose === 'function') onClose();
+              }, 1200);
+            };
+
+            // 3. Google Play Billing setup
+            window.ygPurchase = function (sku, onSuccess, onError) {
+              try {
+                if (!window.CdvPurchase || !window.CdvPurchase.store) {
+                  if (onError) onError('Store not ready');
+                  return;
+                }
+                const { store, Platform } = window.CdvPurchase;
+                const product = store.get(sku, Platform.GOOGLE_PLAY);
+                const offer = product && product.getOffer();
+                if (!offer) {
+                  alert('SKU not configured in Google Play: ' + sku);
+                  if (onError) onError('Offer missing for ' + sku);
+                  return;
+                }
+                const handler = (tx) => {
+                  if (tx.products.some(p => p.id === sku)) {
+                    store.off(handler);
+                    if (typeof onSuccess === 'function') onSuccess();
+                  }
+                };
+                store.when().finished(handler);
+                offer.order().catch(err => {
+                  store.off(handler);
+                  if (typeof onError === 'function') onError(err);
+                });
+              } catch (e) {
+                if (typeof onError === 'function') onError(e);
+              }
+            };
+
+            // Compatibility aliases for shop.js
+            window.playPurchase = window.ygPurchase;
+            window.gpPurchase = window.ygPurchase;
+            window.AndroidBilling = {
+              purchase: function (sku) {
+                window.ygPurchase(sku, function () {
+                  window.dispatchEvent(new CustomEvent('gp-purchase-success', { detail: { sku } }));
+                });
+              }
+            };
+
+            async function initStore() {
               if (!window.CdvPurchase || !window.CdvPurchase.store) return;
               const { store, ProductType, Platform } = window.CdvPurchase;
-              const skus = [
+              let skus = [
                 'vip_premium',
                 'pack_7000','pack_12000','pack_20000','pack_36000','pack_62000',
                 'pack_105000','pack_160000','pack_240000','pack_450000','pack_900000',
                 'donate_49','donate_199','donate_499','donate_999','donate_1999'
               ];
+              try {
+                const resp = await fetch('skus.json');
+                if (resp.ok) skus = await resp.json();
+              } catch (_) {}
               store.register(skus.map(id => ({
                 id,
                 type: id === 'vip_premium' ? ProductType.NON_CONSUMABLE : ProductType.CONSUMABLE,
@@ -123,34 +189,10 @@ jobs:
               })));
               store.when().approved(tx => tx.finish());
               store.initialize([Platform.GOOGLE_PLAY]);
-
-              window.ygPurchase = function (sku, onSuccess, onError) {
-                try {
-                  const product = store.get(sku, Platform.GOOGLE_PLAY);
-                  const offer = product && product.getOffer();
-                  if (!offer) {
-                    if (onError) onError('Google Play Store not ready');
-                    return;
-                  }
-                  const handler = (tx) => {
-                    if (tx.products.some(p => p.id === sku)) {
-                      store.off(handler);
-                      if (onSuccess) onSuccess();
-                    }
-                  };
-                  store.when().finished(handler);
-                  offer.order().catch(err => {
-                    store.off(handler);
-                    if (onError) onError(err);
-                  });
-                } catch (e) {
-                  if (onError) onError(e);
-                }
-              };
             }
             document.addEventListener('deviceready', initStore, false);
 
-            // 3. Intercept top-right Premium button zone ONLY when clicking directly on GDevelop canvas
+            // 4. Intercept top-right Premium button zone ONLY when clicking directly on GDevelop canvas
             function isTopRightPremiumZone(e) {
               if (localStorage.getItem('sg_vip_paid') === '1') return false;
               if (!e.target || e.target.tagName !== 'CANVAS') return false;
@@ -168,10 +210,6 @@ jobs:
               return (cx >= w * 0.72 && cx <= w * 0.99 && cy >= 0 && cy <= h * 0.13);
             }
 
-            const msgWait = (navigator.language || '').toLowerCase().startsWith('ru')
-              ? '👑 VIP Премиум: покупка станет доступна сразу после публикации в Google Play.'
-              : '👑 VIP Premium: available via Google Play Store after release.';
-
             let vipBusy = false;
             ['pointerdown', 'touchstart', 'mousedown', 'pointerup', 'touchend', 'mouseup', 'click'].forEach(evtName => {
               window.addEventListener(evtName, function (e) {
@@ -181,16 +219,10 @@ jobs:
                 if ((evtName === 'pointerup' || evtName === 'touchend' || evtName === 'click') && !vipBusy) {
                   vipBusy = true;
                   setTimeout(() => { vipBusy = false; }, 1200);
-                  if (typeof window.ygPurchase === 'function') {
-                    window.ygPurchase('vip_premium', function () {
-                      localStorage.setItem('sg_vip_paid', '1');
-                      alert('👑 VIP Premium activated!');
-                    }, function () {
-                      alert(msgWait);
-                    });
-                  } else {
-                    alert(msgWait);
-                  }
+                  window.ygPurchase('vip_premium', function () {
+                    localStorage.setItem('sg_vip_paid', '1');
+                    alert('👑 VIP Premium activated!');
+                  });
                 }
               }, true);
             });
@@ -199,15 +231,35 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import re
+
+          # Ensure bridge loads BEFORE shop.js so shop.js detects window.ygPurchase & window.ygShowRewarded on startup!
           idx = Path("www/index.html")
           html = idx.read_text(encoding="utf-8")
           tag = '<script src="cordova.js"></script>\n<script src="play-billing-bridge.js"></script>'
           if "play-billing-bridge.js" not in html:
-              if re.search(r"</body>", html, re.I):
+              if re.search(r'<script[^>]+shop\.js', html, re.I):
+                  html = re.sub(r'(<script[^>]+shop\.js)', f'{tag}\n\\1', html, count=1, flags=re.I)
+              elif re.search(r"</body>", html, re.I):
                   html = re.sub(r"</body>", f"{tag}\n</body>", html, count=1, flags=re.I)
               else:
                   html += f"\n{tag}\n"
               idx.write_text(html, encoding="utf-8")
+
+          # Patch shop.js so toast messages ("Оплата через Google Play доступна в приложении") call ygPurchase/ygShowRewarded directly
+          shop_file = Path("www/shop.js")
+          if shop_file.exists():
+              stxt = shop_file.read_text(encoding="utf-8")
+              stxt = re.sub(
+                  r'showToast\s*\(\s*["\']Оплата через Google Play[^"\']*["\']\s*\)',
+                  'window.ygPurchase(item.id || item.sku || "pack_7000", function(){ if(typeof grantPack==="function") grantPack(item); })',
+                  stxt
+              )
+              stxt = re.sub(
+                  r'showToast\s*\(\s*["\']Видео доступно[^"\']*["\']\s*\)',
+                  'window.ygShowRewarded(function(){ if(typeof grantReward==="function") grantReward(); })',
+                  stxt
+              )
+              shop_file.write_text(stxt, encoding="utf-8")
           PY
 
       - name: Add Android platform & Billing plugin
@@ -259,54 +311,40 @@ jobs:
           colors_xml.write_text('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n<color name="ic_launcher_background">#091326</color>\n</resources>\n', encoding="utf-8")
           PY
 
-      - name: Prepare permanent signing keystore from 1.0.2
+      - name: Prepare signing keystore
         working-directory: build_app
         run: |
-          python3 - <<'PY'
-          import subprocess, json, re
-          from pathlib import Path
+          KEYSTORE_B64="${{ secrets.RUSTORE_KEYSTORE_BASE64 }}"
+          KEY_ALIAS="${{ secrets.RUSTORE_KEY_ALIAS }}"
+          KS_PASS="${{ secrets.RUSTORE_KEYSTORE_PASSWORD }}"
+          KEY_PASS="${{ secrets.RUSTORE_KEY_PASSWORD }}"
 
-          candidates = [
-              "SnowGlobe2026", "snowglobe", "123456", "android",
-              "SeyidovGames", "seyidov", "12345678", "password", "release"
-          ]
-          found_pass = None
-          found_alias = None
-          for pw in candidates:
-              res = subprocess.run(
-                  ["keytool", "-list", "-v", "-keystore", "release.keystore", "-storepass", pw],
-                  capture_output=True, text=True
-              )
-              if res.returncode == 0:
-                  found_pass = pw
-                  m = re.search(r"Alias name:\s*(\S+)", res.stdout)
-                  found_alias = m.group(1) if m else "key0"
-                  break
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > release.keystore
+          else
+            KS_PASS="SnowGlobe2026"
+            KEY_PASS="SnowGlobe2026"
+            KEY_ALIAS="snowglobe"
+            keytool -genkeypair -v -keystore release.keystore \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$KS_PASS" -keypass "$KEY_PASS" \
+              -dname "CN=SeyidovGames, OU=Dev, O=SeyidovGames, L=Baku, S=Baku, C=AZ"
+          fi
 
-          if not found_pass:
-              Path("release.keystore").unlink(missing_ok=True)
-              found_pass = "SnowGlobe2026"
-              found_alias = "snowglobe"
-              subprocess.run([
-                  "keytool", "-genkeypair", "-v", "-keystore", "release.keystore",
-                  "-alias", found_alias, "-keyalg", "RSA", "-keysize", "2048",
-                  "-validity", "10000", "-storepass", found_pass, "-keypass", found_pass,
-                  "-dname", "CN=SeyidovGames, OU=Dev, O=SeyidovGames, L=Baku, S=Baku, C=AZ"
-              ], check=True)
-
-          cfg = {
-              "android": {
-                  "release": {
-                      "keystore": "release.keystore",
-                      "alias": found_alias,
-                      "password": found_pass,
-                      "storePassword": found_pass,
-                      "keystoreType": "jks"
-                  }
+          cat > build.json <<EOF
+          {
+            "android": {
+              "release": {
+                "keystore": "release.keystore",
+                "alias": "$KEY_ALIAS",
+                "password": "$KS_PASS",
+                "storePassword": "$KS_PASS",
+                "keystoreType": "jks"
               }
+            }
           }
-          Path("build.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
-          PY
+          EOF
 
       - name: Build release APK and AAB
         working-directory: build_app
@@ -320,5 +358,5 @@ jobs:
       - name: Upload AAB and APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: snow-globe-evolution-v1.0.14
+          name: snow-globe-evolution-v1.0.15
           path: build_app/out_release/*
