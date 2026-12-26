@@ -32,7 +32,7 @@ jobs:
           rm -rf build_app
           cordova create build_app com.seyidovgames.snowglobe "Snow Globe Evolution"
           rm -rf build_app/www/*
-          curl -L -o www_release.zip "https://github.com"
+          curl -L -o www_release.zip "https://github.com/faridsejidov15-beep/solar-probe/releases/download/v1.0.4/www.zip"
           unzip -q www_release.zip -d build_app/www
           python3 - <<'PY'
           from pathlib import Path
