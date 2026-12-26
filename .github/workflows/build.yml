@@ -61,30 +61,61 @@ jobs:
           im.save("build_app/res/icon/android/icon.png", "PNG")
           im.save("build_app/www/app-icon.png", "PNG")
 
+          # Patch shop.js directly so Premium requires vip_premium IAP instead of 3 free clicks
+          shop_file = Path("build_app/www/shop.js")
+          if shop_file.exists():
+              stxt = shop_file.read_text(encoding="utf-8")
+              stxt = re.sub(
+                  r'ygShowRewarded\s*\(\s*function\s*\(\)\s*\{[^}]*premAds[^}]*\}[^)]*\)',
+                  'ygPurchase("vip_premium", function(){ state.premium = true; save(); renderHud(); })',
+                  stxt,
+                  flags=re.S
+              )
+              stxt = stxt.replace('premAds >= 3', 'premAds >= 999999')
+              shop_file.write_text(stxt, encoding="utf-8")
+
           cfg = Path("build_app/config.xml")
           txt = cfg.read_text(encoding="utf-8")
-          txt = re.sub(r'version="[^"]+"', 'version="1.0.9"', txt, count=1)
-          txt = txt.replace('<widget ', '<widget android-versionCode="10009" ', 1)
+          txt = re.sub(r'version="[^"]+"', 'version="1.0.10"', txt, count=1)
+          txt = txt.replace('<widget ', '<widget android-versionCode="10010" ', 1)
           prefs = '<preference name="android-minSdkVersion" value="24" />\n<preference name="android-targetSdkVersion" value="35" />\n<preference name="Orientation" value="landscape" />\n<preference name="Fullscreen" value="true" />\n<preference name="AndroidWindowSplashScreenBackground" value="#091326" />\n<preference name="AndroidWindowSplashScreenAnimatedIcon" value="res/icon/android/icon.png" />\n<icon src="res/icon/android/icon.png" />\n</widget>'
           txt = txt.replace('</widget>', prefs)
           cfg.write_text(txt, encoding="utf-8")
           PY
 
-      - name: Inject Google Play Billing bridge, VIP IAP & Custom Splash
+      - name: Inject Google Play Billing bridge, VIP IAP & Splash Progress Bar
         working-directory: build_app
         run: |
           cat > www/play-billing-bridge.js <<'EOF'
           (function () {
-            // 1. Custom winter splash overlay
+            // 1. Custom winter splash with bottom loading bar
             const splash = document.createElement('div');
             splash.id = 'sg-custom-splash';
             splash.style.cssText = 'position:fixed;inset:0;z-index:999999;background:radial-gradient(circle at center,#122b56 0%,#060d1f 100%);display:flex;flex-direction:column;align-items:center;justify-content:center;transition:opacity 0.45s ease;pointer-events:none;';
-            splash.innerHTML = '<img src="app-icon.png" style="width:130px;height:130px;border-radius:50%;box-shadow:0 0 35px rgba(96,165,250,0.65);margin-bottom:18px;" /><div style="color:#e0f2fe;font-family:sans-serif;font-size:20px;font-weight:800;letter-spacing:0.5px;">Snow Globe Evolution</div>';
+            splash.innerHTML = '<img src="app-icon.png" style="width:126px;height:126px;border-radius:50%;box-shadow:0 0 35px rgba(96,165,250,0.65);margin-bottom:14px;" />' +
+              '<div style="color:#e0f2fe;font-family:sans-serif;font-size:21px;font-weight:800;letter-spacing:0.5px;margin-bottom:26px;">Snow Globe Evolution</div>' +
+              '<div style="position:absolute;bottom:28px;width:62%;max-width:420px;text-align:center;">' +
+              '<div id="sg-load-lbl" style="color:#bae6fd;font-family:sans-serif;font-size:12px;font-weight:700;margin-bottom:6px;">Loading... 0%</div>' +
+              '<div style="width:100%;height:10px;background:rgba(255,255,255,0.14);border-radius:999px;overflow:hidden;border:1px solid rgba(147,197,253,0.4);">' +
+              '<div id="sg-load-bar" style="width:0%;height:100%;background:linear-gradient(90deg,#38bdf8,#818cf8);border-radius:999px;transition:width 0.15s linear;"></div>' +
+              '</div></div>';
             document.documentElement.appendChild(splash);
-            setTimeout(() => {
-              splash.style.opacity = '0';
-              setTimeout(() => splash.remove(), 500);
-            }, 2200);
+
+            let pct = 0;
+            const iv = setInterval(() => {
+              pct = Math.min(100, pct + 5);
+              const bar = document.getElementById('sg-load-bar');
+              const lbl = document.getElementById('sg-load-lbl');
+              if (bar) bar.style.width = pct + '%';
+              if (lbl) lbl.textContent = 'Loading... ' + pct + '%';
+              if (pct >= 100) {
+                clearInterval(iv);
+                setTimeout(() => {
+                  splash.style.opacity = '0';
+                  setTimeout(() => splash.remove(), 450);
+                }, 200);
+              }
+            }, 95);
 
             // 2. Google Play Billing setup
             function initStore() {
@@ -130,7 +161,7 @@ jobs:
             }
             document.addEventListener('deviceready', initStore, false);
 
-            // 3. Block pointerdown/touchstart/click on Premium button and require vip_premium IAP
+            // 3. Intercept Premium button by text/symbol and route to vip_premium IAP
             function isPremiumTrigger(el) {
               if (!el) return false;
               const node = el.closest ? el.closest('button, div, span') : el;
@@ -267,5 +298,5 @@ jobs:
       - name: Upload AAB and APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: snow-globe-evolution-v1.0.9
+          name: snow-globe-evolution-v1.0.10
           path: build_app/out_release/*
