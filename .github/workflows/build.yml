@@ -34,7 +34,7 @@ jobs:
           cordova create build_app com.seyidovgames.snowglobe "Snow Globe Evolution"
           rm -rf build_app/www/*
           REPO="faridsejidov15-beep/solar-probe"
-          curl -L -o www_release.zip "https://github.com{REPO}/releases/download/v1.0.4/www.zip"
+          curl -L -o www_release.zip "https://github.com/${REPO}/releases/download/v1.0.4/www.zip"
           unzip -q www_release.zip -d build_app/www
           mkdir -p build_app/res/icon/android
           python3 - <<'PY'
@@ -57,13 +57,7 @@ jobs:
           txt = cfg.read_text(encoding="utf-8")
           txt = re.sub(r'version="[^"]+"', 'version="1.0.6"', txt, count=1)
           txt = txt.replace('<widget ', '<widget android-versionCode="10006" ', 1)
-          prefs = """
-              <preference name="android-minSdkVersion" value="24" />
-              <preference name="android-targetSdkVersion" value="35" />
-              <preference name="Orientation" value="landscape" />
-              <preference name="Fullscreen" value="true" />
-              <icon src="res/icon/android/icon.png" />
-          </widget>"""
+          prefs = '<preference name="android-minSdkVersion" value="24" />\n<preference name="android-targetSdkVersion" value="35" />\n<preference name="Orientation" value="landscape" />\n<preference name="Fullscreen" value="true" />\n<icon src="res/icon/android/icon.png" />\n</widget>'
           txt = txt.replace('</widget>', prefs)
           cfg.write_text(txt, encoding="utf-8")
           PY
@@ -137,7 +131,7 @@ jobs:
           cordova platform add android@latest
           cordova prepare android
 
-      - name: Enforce sensorLandscape & replace Adaptive Vector Icon with Snow Globe
+      - name: Enforce landscape & replace Adaptive Vector Icon with Snow Globe
         working-directory: build_app
         run: |
           python3 - <<'PY'
@@ -161,19 +155,12 @@ jobs:
                       p.unlink()
           mipmap_v26 = res_dir / "mipmap-anydpi-v26"
           mipmap_v26.mkdir(parents=True, exist_ok=True)
-          adaptive_xml = '''<?xml version="1.0" encoding="utf-8"?>
-<adaptive-icon xmlns:android="http://android.com">
-    <background android:drawable="@color/ic_launcher_background"/>
-    <foreground android:drawable="@mipmap/ic_launcher"/>
-</adaptive-icon>'''
+          adaptive_xml = '<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://android.com">\n<background android:drawable="@color/ic_launcher_background"/>\n<foreground android:drawable="@mipmap/ic_launcher"/>\n</adaptive-icon>\n'
           (mipmap_v26 / "ic_launcher.xml").write_text(adaptive_xml, encoding="utf-8")
           (mipmap_v26 / "ic_launcher_round.xml").write_text(adaptive_xml, encoding="utf-8")
           colors_xml = res_dir / "values" / "ic_launcher_background.xml"
           colors_xml.parent.mkdir(parents=True, exist_ok=True)
-          colors_xml.write_text('''<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <color name="ic_launcher_background">#091326</color>
-</resources>''', encoding="utf-8")
+          colors_xml.write_text('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n<color name="ic_launcher_background">#091326</color>\n</resources>\n', encoding="utf-8")
           PY
 
       - name: Prepare signing keystore
