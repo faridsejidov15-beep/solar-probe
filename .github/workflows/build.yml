@@ -319,7 +319,9 @@ jobs:
           KS_PASS="${{ secrets.RUSTORE_KEYSTORE_PASSWORD }}"
           KEY_PASS="${{ secrets.RUSTORE_KEY_PASSWORD }}"
 
-          if [ -n "$KEYSTORE_B64" ]; then
+          if [ -f "../release.keystore" ]; then
+            cp ../release.keystore release.keystore
+          elif [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > release.keystore
           else
             KS_PASS="SnowGlobe2026"
@@ -331,10 +333,10 @@ jobs:
               -storepass "$KS_PASS" -keypass "$KEY_PASS" \
               -dname "CN=SeyidovGames, OU=Dev, O=SeyidovGames, L=Baku, S=Baku, C=AZ"
           fi
-
           cat > build.json <<EOF
           {
-            "android": {
+          "android": {
+
               "release": {
                 "keystore": "release.keystore",
                 "alias": "$KEY_ALIAS",
