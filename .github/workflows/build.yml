@@ -356,6 +356,40 @@ jobs:
           cp platforms/android/app/build/outputs/apk/release/*.apk out_release/
           cp upload_certificate.pem release.keystore out_release/
           cp platforms/android/app/build/outputs/bundle/release/*.aab out_release/
+                    python3 - <<'PY'
+          from PIL import Image, ImageDraw, ImageFont, ImageFilter
+          from pathlib import Path
+
+          bg = Image.new("RGB", (512, 512), (9, 19, 38))
+          icon_rgba = Image.open("res/icon/android/icon.png").convert("RGBA").resize((460, 460), Image.LANCZOS)
+          bg.paste(icon_rgba, (26, 26), icon_rgba)
+          bg.save("out_release/store_icon_512x512.png", "PNG")
+
+          banner = Image.new("RGB", (1024, 500), (11, 28, 62))
+          bg_imgs = [p for p in Path("www").rglob("*") if p.suffix.lower() in (".png", ".jpg", ".jpeg") and p.stat().st_size > 80000]
+          if bg_imgs:
+              biggest = max(bg_imgs, key=lambda p: p.stat().st_size)
+              b_im = Image.open(biggest).convert("RGB").resize((1024, 500), Image.LANCZOS)
+              b_im = b_im.filter(ImageFilter.GaussianBlur(radius=3))
+              overlay = Image.new("RGBA", (1024, 500), (6, 15, 36, 115))
+              banner = Image.alpha_composite(b_im.convert("RGBA"), overlay).convert("RGB")
+
+          globe = Image.open("res/icon/android/icon.png").convert("RGBA").resize((360, 360), Image.LANCZOS)
+          banner_rgba = banner.convert("RGBA")
+          banner_rgba.paste(globe, (55, 70), globe)
+          draw = ImageDraw.Draw(banner_rgba)
+          try:
+              f_big = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 52)
+              f_sub = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 28)
+          except Exception:
+              f_big = ImageFont.load_default()
+              f_sub = ImageFont.load_default()
+          draw.text((445, 165), "Snow Globe", fill=(255, 255, 255, 255), font=f_big)
+          draw.text((445, 230), "Evolution: Clicker", fill=(186, 230, 253, 255), font=f_big)
+          draw.text((445, 310), "Tap • Evolve • Winter Magic", fill=(253, 224, 71, 255), font=f_sub)
+          banner_rgba.convert("RGB").save("out_release/store_banner_1024x500.png", "PNG")
+          PY
+
 
       - name: Upload AAB and APK artifacts
         uses: actions/upload-artifact@v4
