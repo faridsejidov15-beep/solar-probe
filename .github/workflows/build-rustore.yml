@@ -1,0 +1,400 @@
+name: Build Snow Globe Evolution Final
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Accept Android SDK licenses & install API 36
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Create clean Cordova project & unpack v1.0.4 www.zip
+        run: |
+          pip install pillow --quiet
+          npm install -g cordova@latest
+          rm -rf build_app
+          cordova create build_app com.seyidovgames.snowglobe.play "Snow Globe Evolution"
+          rm -rf build_app/www/*
+          python3 - <<'PY'
+          import urllib.request, zipfile, re, json
+          from pathlib import Path
+          from PIL import Image
+
+          owner = "faridsejidov15-beep"
+          repo = "solar-probe"
+          zip_url = "https://" + f"github.com/{owner}/{repo}/releases/download/v1.0.4/www.zip"
+          urllib.request.urlretrieve(zip_url, "www_release.zip")
+          with zipfile.ZipFile("www_release.zip", "r") as zf:
+              zf.extractall("build_app/www")
+
+          Path("build_app/res/icon/android").mkdir(parents=True, exist_ok=True)
+          icon_candidates = [p for p in Path(".").iterdir() if p.suffix.lower() in (".png", ".jpg", ".jpeg")]
+          if not icon_candidates:
+              raise FileNotFoundError("Icon image not found in repository root")
+          im = Image.open(icon_candidates[0]).convert("RGBA")
+          bbox = im.getbbox()
+          if bbox:
+              im = im.crop(bbox)
+          w, h = im.size
+          side = min(w, h)
+          left = (w - side) // 2
+          top = (h - side) // 2
+          im = im.crop((left, top, left + side, top + side)).resize((512, 512), Image.LANCZOS)
+          im.save("build_app/res/icon/android/icon.png", "PNG")
+          im.save("build_app/www/app-icon.png", "PNG")
+
+          # Extract all exact SKU IDs from shop.js and save to skus.json
+          found_skus = {
+              'vip_premium',
+              'pack_7000','pack_12000','pack_20000','pack_36000','pack_62000',
+              'pack_105000','pack_160000','pack_240000','pack_450000','pack_900000',
+              'donate_49','donate_199','donate_499','donate_999','donate_1999'
+          }
+          shop_file = Path("build_app/www/shop.js")
+          if shop_file.exists():
+              stxt = shop_file.read_text(encoding="utf-8")
+              for m in re.findall(r'["\']((?:pack|donate|vip)_[a-zA-Z0-9_]+)["\']', stxt):
+                  found_skus.add(m)
+          Path("build_app/www/skus.json").write_text(json.dumps(sorted(found_skus)), encoding="utf-8")
+
+          cfg = Path("build_app/config.xml")
+          txt = cfg.read_text(encoding="utf-8")
+          txt = re.sub(r'version="[^"]+"', 'version="1.0.16"', txt, count=1)
+          txt = txt.replace('<widget ', '<widget android-versionCode="10016" ', 1)
+          prefs = '<preference name="android-minSdkVersion" value="24" />\n<preference name="android-targetSdkVersion" value="36" />\n<preference name="android-compileSdkVersion" value="36" />\n<preference name="Orientation" value="landscape" />\n<preference name="Fullscreen" value="true" />\n<preference name="AndroidWindowSplashScreenBackground" value="#091326" />\n<preference name="AndroidWindowSplashScreenAnimatedIcon" value="res/icon/android/icon.png" />\n<icon src="res/icon/android/icon.png" />\n</widget>'
+          txt = txt.replace('</widget>', prefs)
+          cfg.write_text(txt, encoding="utf-8")
+          PY
+
+      - name: Inject Google Play Billing bridge, Shop Auto-Hook, Rewarded Timer & Splash
+        working-directory: build_app
+        run: |
+          cat > www/play-billing-bridge.js <<'EOF'
+          (function () {
+            // 1. Custom winter splash with bottom loading bar
+            const splash = document.createElement('div');
+            splash.id = 'sg-custom-splash';
+            splash.style.cssText = 'position:fixed;inset:0;z-index:999999;background:radial-gradient(circle at center,#122b56 0%,#060d1f 100%);display:flex;flex-direction:column;align-items:center;justify-content:center;transition:opacity 0.45s ease;pointer-events:none;';
+            splash.innerHTML = '<img src="app-icon.png" style="width:126px;height:126px;border-radius:50%;box-shadow:0 0 35px rgba(96,165,250,0.65);margin-bottom:14px;" />' +
+              '<div style="color:#e0f2fe;font-family:sans-serif;font-size:21px;font-weight:800;letter-spacing:0.5px;margin-bottom:26px;">Snow Globe Evolution</div>' +
+              '<div style="position:absolute;bottom:28px;width:62%;max-width:420px;text-align:center;">' +
+              '<div id="sg-load-lbl" style="color:#bae6fd;font-family:sans-serif;font-size:12px;font-weight:700;margin-bottom:6px;">Loading... 0%</div>' +
+              '<div style="width:100%;height:10px;background:rgba(255,255,255,0.14);border-radius:999px;overflow:hidden;border:1px solid rgba(147,197,253,0.4);">' +
+              '<div id="sg-load-bar" style="width:0%;height:100%;background:linear-gradient(90deg,#38bdf8,#818cf8);border-radius:999px;transition:width 0.15s linear;"></div>' +
+              '</div></div>';
+            document.documentElement.appendChild(splash);
+
+            let pct = 0;
+            const iv = setInterval(() => {
+              pct = Math.min(100, pct + 5);
+              const bar = document.getElementById('sg-load-bar');
+              const lbl = document.getElementById('sg-load-lbl');
+              if (bar) bar.style.width = pct + '%';
+              if (lbl) lbl.textContent = 'Loading... ' + pct + '%';
+              if (pct >= 100) {
+                clearInterval(iv);
+                setTimeout(() => {
+                  splash.style.opacity = '0';
+                  setTimeout(() => splash.remove(), 450);
+                }, 200);
+              }
+            }, 95);
+
+            // 2. Rewarded bonus bridge (3-second bonus timer)
+            window.ygShowRewarded = function (onReward, onClose) {
+              setTimeout(function () {
+                if (typeof onReward === 'function') onReward();
+                if (typeof onClose === 'function') onClose();
+              }, 1200);
+            };
+
+            // 3. Google Play Billing setup
+            window.ygPurchase = function (sku, onSuccess, onError) {
+              try {
+                if (!window.CdvPurchase || !window.CdvPurchase.store) {
+                  if (onError) onError('Store not ready');
+                  return;
+                }
+                const { store, Platform } = window.CdvPurchase;
+                const product = store.get(sku, Platform.GOOGLE_PLAY);
+                const offer = product && product.getOffer();
+                if (!offer) {
+                  alert('SKU not configured in Google Play: ' + sku);
+                  if (onError) onError('Offer missing for ' + sku);
+                  return;
+                }
+                const handler = (tx) => {
+                  if (tx.products.some(p => p.id === sku)) {
+                    store.off(handler);
+                    if (typeof onSuccess === 'function') onSuccess();
+                  }
+                };
+                store.when().finished(handler);
+                offer.order().catch(err => {
+                  store.off(handler);
+                  if (typeof onError === 'function') onError(err);
+                });
+              } catch (e) {
+                if (typeof onError === 'function') onError(e);
+              }
+            };
+
+            // Compatibility aliases for shop.js
+            window.playPurchase = window.ygPurchase;
+            window.gpPurchase = window.ygPurchase;
+            window.AndroidBilling = {
+              purchase: function (sku) {
+                window.ygPurchase(sku, function () {
+                  window.dispatchEvent(new CustomEvent('gp-purchase-success', { detail: { sku } }));
+                });
+              }
+            };
+
+            async function initStore() {
+              if (!window.CdvPurchase || !window.CdvPurchase.store) return;
+              const { store, ProductType, Platform } = window.CdvPurchase;
+              let skus = [
+                'vip_premium',
+                'pack_7000','pack_12000','pack_20000','pack_36000','pack_62000',
+                'pack_105000','pack_160000','pack_240000','pack_450000','pack_900000',
+                'donate_49','donate_199','donate_499','donate_999','donate_1999'
+              ];
+              try {
+                const resp = await fetch('skus.json');
+                if (resp.ok) skus = await resp.json();
+              } catch (_) {}
+              store.register(skus.map(id => ({
+                id,
+                type: id === 'vip_premium' ? ProductType.NON_CONSUMABLE : ProductType.CONSUMABLE,
+                platform: Platform.GOOGLE_PLAY
+              })));
+              store.when().approved(tx => tx.finish());
+              store.initialize([Platform.GOOGLE_PLAY]);
+            }
+            document.addEventListener('deviceready', initStore, false);
+
+            // 4. Intercept top-right Premium button zone ONLY when clicking directly on GDevelop canvas
+            function isTopRightPremiumZone(e) {
+              if (localStorage.getItem('sg_vip_paid') === '1') return false;
+              if (!e.target || e.target.tagName !== 'CANVAS') return false;
+              let cx = e.clientX, cy = e.clientY;
+              if (e.touches && e.touches[0]) {
+                cx = e.touches[0].clientX;
+                cy = e.touches[0].clientY;
+              } else if (e.changedTouches && e.changedTouches[0]) {
+                cx = e.changedTouches[0].clientX;
+                cy = e.changedTouches[0].clientY;
+              }
+              if (typeof cx !== 'number' || typeof cy !== 'number') return false;
+              const w = window.innerWidth || 1;
+              const h = window.innerHeight || 1;
+              return (cx >= w * 0.72 && cx <= w * 0.99 && cy >= 0 && cy <= h * 0.13);
+            }
+
+            let vipBusy = false;
+            ['pointerdown', 'touchstart', 'mousedown', 'pointerup', 'touchend', 'mouseup', 'click'].forEach(evtName => {
+              window.addEventListener(evtName, function (e) {
+                if (!isTopRightPremiumZone(e)) return;
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                if ((evtName === 'pointerup' || evtName === 'touchend' || evtName === 'click') && !vipBusy) {
+                  vipBusy = true;
+                  setTimeout(() => { vipBusy = false; }, 1200);
+                  window.ygPurchase('vip_premium', function () {
+                    localStorage.setItem('sg_vip_paid', '1');
+                    alert('👑 VIP Premium activated!');
+                  });
+                }
+              }, true);
+            });
+          })();
+          EOF
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          # Ensure bridge loads BEFORE shop.js so shop.js detects window.ygPurchase & window.ygShowRewarded on startup!
+          idx = Path("www/index.html")
+          html = idx.read_text(encoding="utf-8")
+          tag = '<script src="cordova.js"></script>\n<script src="play-billing-bridge.js"></script>'
+          if "play-billing-bridge.js" not in html:
+              if re.search(r'<script[^>]+shop\.js', html, re.I):
+                  html = re.sub(r'(<script[^>]+shop\.js)', f'{tag}\n\\1', html, count=1, flags=re.I)
+              elif re.search(r"</body>", html, re.I):
+                  html = re.sub(r"</body>", f"{tag}\n</body>", html, count=1, flags=re.I)
+              else:
+                  html += f"\n{tag}\n"
+              idx.write_text(html, encoding="utf-8")
+
+          # Patch shop.js so toast messages ("Оплата через Google Play доступна в приложении") call ygPurchase/ygShowRewarded directly
+          shop_file = Path("www/shop.js")
+          if shop_file.exists():
+              stxt = shop_file.read_text(encoding="utf-8")
+              stxt = re.sub(
+                  r'showToast\s*\(\s*["\']Оплата через Google Play[^"\']*["\']\s*\)',
+                  'window.ygPurchase(item.id || item.sku || "pack_7000", function(){ if(typeof grantPack==="function") grantPack(item); })',
+                  stxt
+              )
+              stxt = re.sub(
+                  r'showToast\s*\(\s*["\']Видео доступно[^"\']*["\']\s*\)',
+                  'window.ygShowRewarded(function(){ if(typeof grantReward==="function") grantReward(); })',
+                  stxt
+              )
+              shop_file.write_text(stxt, encoding="utf-8")
+          PY
+
+      - name: Add Android platform & Billing plugin
+        working-directory: build_app
+        run: |
+          cordova plugin add cordova-plugin-purchase@latest
+          cordova platform add android@latest
+          cordova prepare android
+
+      - name: Enforce landscape, API 36 & replace Splash/Icon assets
+        working-directory: build_app
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, shutil
+
+          manifest = Path("platforms/android/app/src/main/AndroidManifest.xml")
+          mtxt = manifest.read_text(encoding="utf-8")
+          mtxt = re.sub(r'android:screenOrientation="[^"]+"', 'android:screenOrientation="landscape"', mtxt)
+          if 'android:screenOrientation=' not in mtxt:
+              mtxt = mtxt.replace('<activity ', '<activity android:screenOrientation="landscape" ', 1)
+          manifest.write_text(mtxt, encoding="utf-8")
+
+          cdv_gradle = Path("platforms/android/cdv-gradle-config.json")
+          if cdv_gradle.exists():
+              gtxt = cdv_gradle.read_text(encoding="utf-8")
+              gtxt = re.sub(r'"SDK_VERSION"\s*:\s*\d+', '"SDK_VERSION": 36', gtxt)
+              gtxt = re.sub(r'"COMPILE_SDK_VERSION"\s*:\s*\d+', '"COMPILE_SDK_VERSION": 36', gtxt)
+              cdv_gradle.write_text(gtxt, encoding="utf-8")
+
+          res_dir = Path("platforms/android/app/src/main/res")
+          for xml_vec in res_dir.rglob("*ic_launcher_foreground*.xml"):
+              xml_vec.unlink()
+          for p in res_dir.rglob("*ic_launcher*"):
+              if p.suffix.lower() in (".png", ".webp"):
+                  shutil.copy("res/icon/android/icon.png", p.with_suffix(".png"))
+                  if p.suffix.lower() == ".webp":
+                      p.unlink()
+          for p in res_dir.rglob("*splash*"):
+              if p.suffix.lower() in (".png", ".webp"):
+                  shutil.copy("res/icon/android/icon.png", p.with_suffix(".png"))
+          mipmap_v26 = res_dir / "mipmap-anydpi-v26"
+          mipmap_v26.mkdir(parents=True, exist_ok=True)
+          adaptive_xml = '<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://android.com">\n<background android:drawable="@color/ic_launcher_background"/>\n<foreground android:drawable="@mipmap/ic_launcher"/>\n</adaptive-icon>\n'
+          (mipmap_v26 / "ic_launcher.xml").write_text(adaptive_xml, encoding="utf-8")
+          (mipmap_v26 / "ic_launcher_round.xml").write_text(adaptive_xml, encoding="utf-8")
+          colors_xml = res_dir / "values" / "ic_launcher_background.xml"
+          colors_xml.parent.mkdir(parents=True, exist_ok=True)
+          colors_xml.write_text('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n<color name="ic_launcher_background">#091326</color>\n</resources>\n', encoding="utf-8")
+          PY
+
+      - name: Prepare signing keystore
+        working-directory: build_app
+        run: |
+          KEYSTORE_B64="${{ secrets.RUSTORE_KEYSTORE_BASE64 }}"
+          KEY_ALIAS="${{ secrets.RUSTORE_KEY_ALIAS }}"
+          KS_PASS="${{ secrets.RUSTORE_KEYSTORE_PASSWORD }}"
+          KEY_PASS="${{ secrets.RUSTORE_KEY_PASSWORD }}"
+
+          if [ -f "../release.keystore" ]; then
+            cp ../release.keystore release.keystore
+          elif [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > release.keystore
+          else
+            KS_PASS="SnowGlobe2026"
+            KEY_PASS="SnowGlobe2026"
+            KEY_ALIAS="snowglobe"
+            keytool -genkeypair -v -keystore release.keystore \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$KS_PASS" -keypass "$KEY_PASS" \
+              -dname "CN=SeyidovGames, OU=Dev, O=SeyidovGames, L=Baku, S=Baku, C=AZ"
+          fi
+          cat > build.json <<EOF
+          {
+          "android": {
+
+              "release": {
+                "keystore": "release.keystore",
+                "alias": "$KEY_ALIAS",
+                "password": "$KS_PASS",
+                "storePassword": "$KS_PASS",
+                "keystoreType": "jks"
+              }
+            }
+          }
+          EOF
+
+      - name: Build release APK and AAB
+        working-directory: build_app
+        run: |
+          cordova build android --release --no-prepare --buildConfig=build.json -- --packageType=apk --gradleArg=-PcdvTargetSdkVersion=36 --gradleArg=-PcdvCompileSdkVersion=36
+          cordova build android --release --no-prepare --buildConfig=build.json -- --packageType=bundle --gradleArg=-PcdvTargetSdkVersion=36 --gradleArg=-PcdvCompileSdkVersion=36
+          mkdir -p out_release
+          keytool -export -rfc -keystore release.keystore -alias snowglobe -storepass SnowGlobe2026 -file upload_certificate.pem
+          cp platforms/android/app/build/outputs/apk/release/*.apk out_release/
+          cp upload_certificate.pem release.keystore out_release/
+          cp platforms/android/app/build/outputs/bundle/release/*.aab out_release/
+                    python3 - <<'PY'
+          from PIL import Image, ImageDraw, ImageFont, ImageFilter
+          from pathlib import Path
+
+          bg = Image.new("RGB", (512, 512), (9, 19, 38))
+          icon_rgba = Image.open("res/icon/android/icon.png").convert("RGBA").resize((460, 460), Image.LANCZOS)
+          bg.paste(icon_rgba, (26, 26), icon_rgba)
+          bg.save("out_release/store_icon_512x512.png", "PNG")
+
+          banner = Image.new("RGB", (1024, 500), (11, 28, 62))
+          bg_imgs = [p for p in Path("www").rglob("*") if p.suffix.lower() in (".png", ".jpg", ".jpeg") and p.stat().st_size > 80000]
+          if bg_imgs:
+              biggest = max(bg_imgs, key=lambda p: p.stat().st_size)
+              b_im = Image.open(biggest).convert("RGB").resize((1024, 500), Image.LANCZOS)
+              b_im = b_im.filter(ImageFilter.GaussianBlur(radius=3))
+              overlay = Image.new("RGBA", (1024, 500), (6, 15, 36, 115))
+              banner = Image.alpha_composite(b_im.convert("RGBA"), overlay).convert("RGB")
+
+          globe = Image.open("res/icon/android/icon.png").convert("RGBA").resize((360, 360), Image.LANCZOS)
+          banner_rgba = banner.convert("RGBA")
+          banner_rgba.paste(globe, (55, 70), globe)
+          draw = ImageDraw.Draw(banner_rgba)
+          try:
+              f_big = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 52)
+              f_sub = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 28)
+          except Exception:
+              f_big = ImageFont.load_default()
+              f_sub = ImageFont.load_default()
+          draw.text((445, 165), "Snow Globe", fill=(255, 255, 255, 255), font=f_big)
+          draw.text((445, 230), "Evolution: Clicker", fill=(186, 230, 253, 255), font=f_big)
+          draw.text((445, 310), "Tap • Evolve • Winter Magic", fill=(253, 224, 71, 255), font=f_sub)
+          banner_rgba.convert("RGB").save("out_release/store_banner_1024x500.png", "PNG")
+          PY
+
+
+      - name: Upload AAB and APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: snow-globe-evolution-v1.0.16
+          path: build_app/out_release/*
