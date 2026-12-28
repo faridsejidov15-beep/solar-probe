@@ -1,0 +1,33 @@
+name: Inspect Game Files
+on:
+workflow_dispatch:
+permissions:
+contents: read
+jobs:
+inspect:
+runs-on: ubuntu-latest
+steps:
+- name: Download and inspect v1.0.4 www_release.zip
+env:
+GH_TOKEN: ${{ github.token }}
+run: |
+gh release download v1.0.4 -R faridsejidov15-beep/solar-probe -p www_release.zip
+python3 - <<'PY'
+import zipfile, re
+with zipfile.ZipFile("www_release.zip") as zf:
+names = zf.namelist()
+print("=== FILES ===")
+for n in names:
+print(n)
+if "shop.js" in names:
+print("\n=== SHOP.JS ===")
+print(zf.read("shop.js").decode("utf-8", errors="ignore"))
+if "data.js" in names:
+d = zf.read("data.js").decode("utf-8", errors="ignore")
+print("\n=== DATA.JS MATCHES ===")
+for kw in ["Вихрь", "вихрь", "Улучшить", "Премиум", "ПРЕМИУМ", "Магазин", "track", "music", "Track", "Music", "500", "Дар", "1/6"]:
+for m in re.finditer(re.escape(kw), d):
+start = max(0, m.start() - 120)
+end = min(len(d), m.end() + 180)
+print(f"[{kw}]:", d[start:end])
+PY
