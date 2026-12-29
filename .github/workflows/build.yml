@@ -78,8 +78,8 @@ jobs:
 
           cfg = Path("build_app/config.xml")
           txt = cfg.read_text(encoding="utf-8")
-          txt = re.sub(r'version="[^"]+"', 'version="1.0.16"', txt, count=1)
-          txt = txt.replace('<widget ', '<widget android-versionCode="10016" ', 1)
+          txt = re.sub(r'version="[^"]+"', 'version="1.0.17"', txt, count=1)
+          txt = txt.replace('<widget ', '<widget android-versionCode="10017" ', 1)
           prefs = '<preference name="android-minSdkVersion" value="24" />\n<preference name="android-targetSdkVersion" value="36" />\n<preference name="android-compileSdkVersion" value="36" />\n<preference name="Orientation" value="landscape" />\n<preference name="Fullscreen" value="true" />\n<preference name="AndroidWindowSplashScreenBackground" value="#091326" />\n<preference name="AndroidWindowSplashScreenAnimatedIcon" value="res/icon/android/icon.png" />\n<icon src="res/icon/android/icon.png" />\n</widget>'
           txt = txt.replace('</widget>', prefs)
           cfg.write_text(txt, encoding="utf-8")
@@ -230,12 +230,12 @@ jobs:
           EOF
           python3 - <<'PY'
           from pathlib import Path
-          import re
-
+          import re, shutil
+          shutil.copy2("../gp_fixes.js", "www/gp_fixes.js")
           # Ensure bridge loads BEFORE shop.js so shop.js detects window.ygPurchase & window.ygShowRewarded on startup!
           idx = Path("www/index.html")
           html = idx.read_text(encoding="utf-8")
-          tag = '<script src="cordova.js"></script>\n<script src="play-billing-bridge.js"></script>'
+          tag = '<script src="cordova.js"></script>\n<script src="play-billing-bridge.js"></script>\n<script src="gp_fixes.js"></script>'
           if "play-billing-bridge.js" not in html:
               if re.search(r'<script[^>]+shop\.js', html, re.I):
                   html = re.sub(r'(<script[^>]+shop\.js)', f'{tag}\n\\1', html, count=1, flags=re.I)
@@ -396,5 +396,5 @@ jobs:
       - name: Upload AAB and APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: snow-globe-evolution-v1.0.16
+          name: snow-globe-evolution-v1.0.17
           path: build_app/out_release/*
