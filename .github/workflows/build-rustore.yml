@@ -265,9 +265,9 @@ jobs:
       - name: Add Android platform & Billing plugin
         working-directory: build_app
         run: |
+         cordova platform add android  
           
-          
-          cordova prepare android
+         cordova prepare android
 
       - name: Enforce landscape, API 36 & replace Splash/Icon assets
         working-directory: build_app
