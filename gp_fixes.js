@@ -1,38 +1,78 @@
 (function () {
-function flushSave() {
+var BACKUP_KEY = "sg_gdjs_vars_backup_v1";
+function serializeVars(varsContainer) {
+var out = {};
 try {
-for (var i = 0; i < localStorage.length; i++) {
-var k = localStorage.key(i);
-if (k) localStorage.setItem(k, localStorage.getItem(k));
+if (!varsContainer || !varsContainer._variables || !varsContainer._variables.items) return out;
+var items = varsContainer._variables.items;
+for (var name in items) {
+if (Object.prototype.hasOwnProperty.call(items, name)) {
+var v = items[name];
+if (v && typeof v.getAsNumber === "function" && typeof v.getAsString === "function") {
+out[name] = v._type === "string" ? { t: "s", v: v.getAsString() } : { t: "n", v: v.getAsNumber() };
+}
+}
+}
+} catch (e) {}
+return out;
+}
+function applyVars(varsContainer, saved) {
+try {
+if (!saved || !varsContainer || !varsContainer._variables || !varsContainer._variables.items) return;
+var items = varsContainer._variables.items;
+for (var name in saved) {
+if (Object.prototype.hasOwnProperty.call(items, name)) {
+var v = items[name];
+var entry = saved[name];
+if (entry.t === "s" && typeof v.setString === "function") {
+v.setString(entry.v);
+} else if (entry.t === "n" && typeof v.setNumber === "function" && Number(entry.v) > 0) {
+if (v.getAsNumber() < Number(entry.v)) {
+v.setNumber(Number(entry.v));
+}
+}
+}
 }
 } catch (e) {}
 }
+var restored = false;
+function getActiveGame() {
+if (!window.gdjs || !gdjs.runningGames || !gdjs.runningGames.length) return null;
+return gdjs.runningGames.at(0);
+}
+function saveGameNow() {
+try {
+var game = getActiveGame();
+if (!game || typeof game.getVariables !== "function") return;
+var data = serializeVars(game.getVariables());
+if (Object.keys(data).length > 0) {
+localStorage.setItem(BACKUP_KEY, JSON.stringify(data));
+}
+} catch (e) {}
+}
+function restoreGameOnce() {
+if (restored) return;
+try {
+var game = getActiveGame();
+if (!game || typeof game.getVariables !== "function") return;
+var raw = localStorage.getItem(BACKUP_KEY);
+if (raw) {
+applyVars(game.getVariables(), JSON.parse(raw));
+}
+restored = true;
+} catch (e) {}
+}
+setInterval(function () {
+restoreGameOnce();
+saveGameNow();
+}, 1500);
 document.addEventListener("visibilitychange", function () {
-if (document.visibilityState === "hidden") flushSave();
+if (document.visibilityState === "hidden") saveGameNow();
 });
-window.addEventListener("pagehide", flushSave);
-window.addEventListener("beforeunload", flushSave);
-document.addEventListener("pause", flushSave, false);
+window.addEventListener("pagehide", saveGameNow);
+window.addEventListener("beforeunload", saveGameNow);
+document.addEventListener("pause", saveGameNow, false);
 window.addEventListener("pointerup", function () {
-setTimeout(flushSave, 150);
+setTimeout(saveGameNow, 100);
 }, true);
-setInterval(flushSave, 3000);
-function cleanButtons(root) {
-if (!root || !root.querySelectorAll) return;
-root.querySelectorAll("*").forEach(function (el) {
-if (el.children.length === 0) {
-var txt = (el.textContent || "").trim();
-if (txt === "Снежный вихрь" || txt === "Улучшить клик") {
-el.style.opacity = "0";
-}
-}
-});
-}
-var obs = new MutationObserver(function () {
-cleanButtons(document.body);
-});
-window.addEventListener("DOMContentLoaded", function () {
-obs.observe(document.body, { childList: true, subtree: true });
-cleanButtons(document.body);
-});
 })();
