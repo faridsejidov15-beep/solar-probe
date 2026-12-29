@@ -1,4 +1,4 @@
-name: Build Snow Globe Evolution Final
+name: Build RuStore Release
 
 on:
   workflow_dispatch:
@@ -32,7 +32,7 @@ jobs:
           pip install pillow --quiet
           npm install -g cordova@latest
           rm -rf build_app
-          cordova create build_app com.seyidovgames.snowglobe.play "Snow Globe Evolution"
+          cordova create build_app com.seyidovgames.snowglobe.rustore "Snow Globe Evolution"
           rm -rf build_app/www/*
           python3 - <<'PY'
           import urllib.request, zipfile, re, json
@@ -78,8 +78,8 @@ jobs:
 
           cfg = Path("build_app/config.xml")
           txt = cfg.read_text(encoding="utf-8")
-          txt = re.sub(r'version="[^"]+"', 'version="1.0.16"', txt, count=1)
-          txt = txt.replace('<widget ', '<widget android-versionCode="10016" ', 1)
+          txt = re.sub(r'version="[^"]+"', 'version="1.0.17"', txt, count=1)
+          txt = txt.replace('<widget ', '<widget android-versionCode="10017" ', 1)
           prefs = '<preference name="android-minSdkVersion" value="24" />\n<preference name="android-targetSdkVersion" value="36" />\n<preference name="android-compileSdkVersion" value="36" />\n<preference name="Orientation" value="landscape" />\n<preference name="Fullscreen" value="true" />\n<preference name="AndroidWindowSplashScreenBackground" value="#091326" />\n<preference name="AndroidWindowSplashScreenAnimatedIcon" value="res/icon/android/icon.png" />\n<icon src="res/icon/android/icon.png" />\n</widget>'
           txt = txt.replace('</widget>', prefs)
           cfg.write_text(txt, encoding="utf-8")
@@ -230,8 +230,9 @@ jobs:
           EOF
           python3 - <<'PY'
           from pathlib import Path
-          import re
-
+          import re , shutil
+           shutil.copy2("../gp_fixes.js", "www/gp_fixes.js")
+          shutil.copy2("../rustore_mod.js", "www/rustore_mod.js")
           # Ensure bridge loads BEFORE shop.js so shop.js detects window.ygPurchase & window.ygShowRewarded on startup!
           idx = Path("www/index.html")
           html = idx.read_text(encoding="utf-8")
@@ -265,7 +266,7 @@ jobs:
       - name: Add Android platform & Billing plugin
         working-directory: build_app
         run: |
-          cordova plugin add cordova-plugin-purchase@latest
+          
           cordova platform add android@latest
           cordova prepare android
 
@@ -275,7 +276,12 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import re, shutil
-
+          Path("platforms/android/app/build.gradle").write_text(Path("platforms/android/app/build.gradle").read_text(encoding="utf-8") + '\ndependencies { implementation "com.yandex.android:mobileads:7.10.2" }\n', encoding="utf-8")
+          cfg_p = Path("platforms/android/app/src/main/res/xml/config.xml")
+          cfg_p.write_text(cfg_p.read_text(encoding="utf-8").replace("\x3c/widget\x3e", '\x3cfeature name="YandexAds"\x3e\x3cparam name="android-package" value="com.seyidovgames.snowglobe.rustore.YandexAdsPlugin"/\x3e\x3c/feature\x3e\x3c/widget\x3e'), encoding="utf-8")
+          j_dir = Path("platforms/android/app/src/main/java/com/seyidovgames/snowglobe/rustore")
+          j_dir.mkdir(parents=True, exist_ok=True)
+          (j_dir / "YandexAdsPlugin.java").write_text('package com.seyidovgames.snowglobe.rustore; import android.app.Activity; import org.apache.cordova.; import org.json.; import com.yandex.mobile.ads.common.; import com.yandex.mobile.ads.rewarded.; public class YandexAdsPlugin extends CordovaPlugin { private static boolean init = false; private boolean rw = false; @Override protected void pluginInitialize() { Activity a = cordova.getActivity(); if (a != null && !init) MobileAds.initialize(a, () -> init = true); } @Override public boolean execute(String act, JSONArray args, CallbackContext cb) { if (!"showRewarded".equals(act)) return false; String id = args.optString(0, "R-M-20695026-1"); Activity a = cordova.getActivity(); if (a == null) { cb.error("no_act"); return true; } rw = false; a.runOnUiThread(() -> { RewardedAdLoader l = new RewardedAdLoader(a); l.setAdLoadListener(new RewardedAdLoadListener() { @Override public void onAdLoaded(RewardedAd ad) { ad.setAdEventListener(new RewardedAdEventListener() { @Override public void onAdShown() {} @Override public void onAdFailedToShow(AdError e) { cb.error(e.getDescription()); } @Override public void onAdDismissed() { if (rw) cb.success("ok"); else cb.error("closed"); } @Override public void onAdClicked() {} @Override public void onAdImpression(ImpressionData d) {} @Override public void onRewarded(Reward r) { rw = true; } }); ad.show(a); } @Override public void onAdFailedToLoad(AdRequestError e) { cb.error(e.getDescription()); } }); l.loadAd(new AdRequestConfiguration.Builder(id).build()); }); return true; } }', encoding="utf-8")
           manifest = Path("platforms/android/app/src/main/AndroidManifest.xml")
           mtxt = manifest.read_text(encoding="utf-8")
           mtxt = re.sub(r'android:screenOrientation="[^"]+"', 'android:screenOrientation="landscape"', mtxt)
@@ -396,5 +402,5 @@ jobs:
       - name: Upload AAB and APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: snow-globe-evolution-v1.0.16
+          name: snow-globe-evolution-v1.0.17
           path: build_app/out_release/*
