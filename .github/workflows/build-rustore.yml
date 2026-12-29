@@ -231,7 +231,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import re , shutil
-           shutil.copy2("../gp_fixes.js", "www/gp_fixes.js")
+          shutil.copy2("../gp_fixes.js", "www/gp_fixes.js")
           shutil.copy2("../rustore_mod.js", "www/rustore_mod.js")
           # Ensure bridge loads BEFORE shop.js so shop.js detects window.ygPurchase & window.ygShowRewarded on startup!
           idx = Path("www/index.html")
