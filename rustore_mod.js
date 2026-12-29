@@ -13,7 +13,7 @@ if (typeof onClose === "function") onClose();
 },
 "YandexAds",
 "showRewarded",
-[AD_UNIT]
+new Array(AD_UNIT)
 );
 } else {
 if (typeof onReward === "function") onReward();
@@ -58,9 +58,12 @@ alert("Трек " + nextTrack + "/3 разблокирован!");
 });
 }
 }}, true);
-function cleanRuStoreUI(root) {
-if (!root || !root.querySelectorAll) return;
-root.querySelectorAll("").forEach(function (el) {
+function cleanRuStoreUI() {
+try {
+var nodes = document.querySelectorAll("button, div, span, p, a");
+for (var i = 0; i < nodes.length; i++) {
+var el = nodes.item(i);
+if (!el || el.children.length > 0) continue;
 var t = (el.textContent || "").trim();
 if (t === "1/6" || t === "2/6" || t === "3/6" || t === "4/6" || t === "5/6" || t === "6/6") {
 el.textContent = currentTrack + "/3";
@@ -79,18 +82,13 @@ t.indexOf("240 000") !== -1 ||
 t.indexOf("450 000") !== -1 ||
 t.indexOf("900 000") !== -1
 ) {
-var card = el.closest('[class="card"], [class*="item"], [class*="row"], [class*="pack"], button, div');
+var card = el.closest('[class*="card"], [class*="item"], [class*="row"], [class*="pack"], button, div');
 if (card && card !== document.body && card.innerText && card.innerText.length < 220) {
 card.style.display = "none";
 }
 }
-});
 }
-var obs = new MutationObserver(function () {
-cleanRuStoreUI(document.body);
-});
-window.addEventListener("DOMContentLoaded", function () {
-obs.observe(document.body, { childList: true, subtree: true });
-cleanRuStoreUI(document.body);
-});
+} catch (e) {}
+}
+setInterval(cleanRuStoreUI, 1200);
 })();
