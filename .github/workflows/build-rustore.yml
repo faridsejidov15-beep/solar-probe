@@ -402,5 +402,5 @@ jobs:
       - name: Upload AAB and APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: snow-globe-evolution-v1.0.17
+          name: snow-globe-rustore-v1.0.17
           path: build_app/out_release/*
