@@ -78,8 +78,8 @@ jobs:
 
           cfg = Path("build_app/config.xml")
           txt = cfg.read_text(encoding="utf-8")
-          txt = re.sub(r'version="[^"]+"', 'version="1.0.17"', txt, count=1)
-          txt = txt.replace('<widget ', '<widget android-versionCode="10017" ', 1)
+          txt = re.sub(r'version="[^"]+"', 'version="1.0.18"', txt, count=1)
+          txt = txt.replace('<widget ', '<widget android-versionCode="10018" ', 1)
           prefs = '<preference name="android-minSdkVersion" value="24" />\n<preference name="android-targetSdkVersion" value="36" />\n<preference name="android-compileSdkVersion" value="36" />\n<preference name="Orientation" value="landscape" />\n<preference name="Fullscreen" value="true" />\n<preference name="AndroidWindowSplashScreenBackground" value="#091326" />\n<preference name="AndroidWindowSplashScreenAnimatedIcon" value="res/icon/android/icon.png" />\n<icon src="res/icon/android/icon.png" />\n</widget>'
           txt = txt.replace('</widget>', prefs)
           cfg.write_text(txt, encoding="utf-8")
@@ -396,5 +396,5 @@ jobs:
       - name: Upload AAB and APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: snow-globe-evolution-v1.0.17
+          name: snow-globe-evolution-v1.0.18
           path: build_app/out_release/*
