@@ -1,5 +1,23 @@
 (function () {
-var STORE_KEY = "sg_gdjs_vars_v5";
+var STORE_KEY = "sg_gdjs_vars_v6";
+function saveDisk(str) {
+try { localStorage.setItem(STORE_KEY, str); } catch (e) {}
+try {
+if (window.NativeSave && typeof window.NativeSave.put === "function") {
+window.NativeSave.put(STORE_KEY, str);
+}
+} catch (e) {}
+}
+function loadDisk() {
+try {
+if (window.NativeSave && typeof window.NativeSave.get === "function") {
+var n = window.NativeSave.get(STORE_KEY);
+if (n) return n;
+}
+} catch (e) {}
+try { return localStorage.getItem(STORE_KEY); } catch (e) {}
+return null;
+}
 function readAllVars(container) {
 var out = {};
 try {
@@ -52,7 +70,7 @@ try {
 var ctx = getContext();
 if (!ctx || !ctx.scene) return;
 phase++;
-var raw = localStorage.getItem(STORE_KEY);
+var raw = loadDisk();
 if (raw && phase <= 10) {
 var parsed = JSON.parse(raw);
 writeAllVars(ctx.game.getVariables(), parsed.g);
@@ -64,7 +82,7 @@ g: readAllVars(ctx.game.getVariables()),
 s: readAllVars(ctx.scene.getVariables())
 };
 if (Object.keys(data.g).length > 0 || Object.keys(data.s).length > 0) {
-localStorage.setItem(STORE_KEY, JSON.stringify(data));
+saveDisk(JSON.stringify(data));
 }
 } catch (e) {}
 }
