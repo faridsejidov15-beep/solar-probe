@@ -238,7 +238,7 @@ jobs:
           tag = '<script src="cordova.js"></script>\n<script src="play-billing-bridge.js"></script>\n<script src="gp_fixes.js"></script>'
           if "play-billing-bridge.js" not in html:
               if re.search(r'<script[^>]+shop\.js', html, re.I):
-                  html = re.sub(r'(<script[^>]+shop\.js)', f'{tag}\n\\1', html, count=1, flags=re.I)
+           html = re.sub(r'(<script[^>]+shop.js)', tag.replace("play-billing-bridge", "gp_fixes") + '\n' + tag + r'\n\1', html, count=1, flags=re.I); shutil.copyfile("../gp_fixes.js", "www/gp_fixes.js")
               elif re.search(r"</body>", html, re.I):
                   html = re.sub(r"</body>", f"{tag}\n</body>", html, count=1, flags=re.I)
               else:
