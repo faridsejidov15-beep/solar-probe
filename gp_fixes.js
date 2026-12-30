@@ -90,4 +90,4 @@ setInterval(tick, 350);
 document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") { phase = 99; tick(); } });
 window.addEventListener("pagehide", function () { phase = 99; tick(); });
 document.addEventListener("pause", function () { phase = 99; tick(); }, false);
-})();
+
