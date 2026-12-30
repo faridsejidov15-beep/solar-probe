@@ -235,7 +235,7 @@ jobs:
           # Ensure bridge loads BEFORE shop.js so shop.js detects window.ygPurchase & window.ygShowRewarded on startup!
           idx = Path("www/index.html")
           html = idx.read_text(encoding="utf-8")
-          tag = '<script src="cordova.js"></script>\n<script src="play-billing-bridge.js"></script>\n<script src="gp_fixes.js"></script>'
+          tag = '<script src="cordova.js"></script>\n<script src="play-billing-bridge.js"></script>\n<script src="gp_fixes.js"></script>';if "gp_fixes.js" not in html: html = html.replace("\x3c/body\x3e", '\x3cscript src="gp_fixes.js"\x3e\x3c/script\x3e\x3c/body\x3e')
           if "play-billing-bridge.js" not in html:
               if re.search(r'<script[^>]+shop\.js', html, re.I):
                   html = re.sub(r'(<script[^>]+shop.js)', tag.replace("play-billing-bridge", "gp_fixes") + '\n' + tag + r'\n\1', html, count=1, flags=re.I); shutil.copyfile("../gp_fixes.js", "www/gp_fixes.js")
