@@ -281,7 +281,7 @@ jobs:
           mtxt = re.sub(r'android:screenOrientation="[^"]+"', 'android:screenOrientation="landscape"', mtxt)
           if 'android:screenOrientation=' not in mtxt:
               mtxt = mtxt.replace('<activity ', '<activity android:screenOrientation="landscape" ', 1)
-          mtxt = mtxt.replace("snowglobe.play", "snowglobe.rustore").replace("\x3cmanifest ", '\x3cmanifest xmlns:tools="http://schemas.android.com/tools ').replace("\x3capplication ", '\x3capplication android:name="androidx.multidex.MultiDexApplication" ').replace("\x3c/application\x3e", '\x3cprovider android:name="com.yandex.mobile.ads.core.initializer.MobileAdsInitializeProvider" android:authorities="${applicationId}.MobileAdsInitializeProvider" tools:node="remove"/\x3e\x3c/application\x3e'); manifest.write_text(mtxt, encoding="utf-8")
+          mtxt = mtxt.replace("snowglobe.play", "snowglobe.rustore").replace("\x3cmanifest ", '\x3cmanifest xmlns:tools="http://schemas.android.com/tools" ').replace("\x3capplication ", '\x3capplication android:name="androidx.multidex.MultiDexApplication" ').replace("\x3c/application\x3e", '\x3cprovider android:name="com.yandex.mobile.ads.core.initializer.MobileAdsInitializeProvider" android:authorities="${applicationId}.MobileAdsInitializeProvider" tools:node="remove"/\x3e\x3c/application\x3e'); manifest.write_text(mtxt, encoding="utf-8")
 
           cdv_gradle = Path("platforms/android/cdv-gradle-config.json")
           if cdv_gradle.exists():
