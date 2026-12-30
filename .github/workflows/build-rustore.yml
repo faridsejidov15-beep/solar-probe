@@ -288,7 +288,7 @@ jobs:
               gtxt = cdv_gradle.read_text(encoding="utf-8")
               gtxt = re.sub(r'"SDK_VERSION"\s*:\s*\d+', '"SDK_VERSION": 36', gtxt)
               gtxt = re.sub(r'"COMPILE_SDK_VERSION"\s*:\s*\d+', '"COMPILE_SDK_VERSION": 36', gtxt)
-              cdv_gradle.write_text(gtxt, encoding="utf-8")
+              cdv_gradle.write_text(gtxt, encoding="utf-8"); cdv_gradle.write_text(re.sub(r'"MIN_SDK_VERSION"\s*:\s*\d+', '"MIN_SDK_VERSION": 24', gtxt), encoding="utf-8"); bg = Path("platforms/android/app/build.gradle"); bg.write_text(bg.read_text(encoding="utf-8").replace("defaultConfig {", "defaultConfig { multiDexEnabled true "), encoding="utf-8")
 
           res_dir = Path("platforms/android/app/src/main/res")
           for xml_vec in res_dir.rglob("*ic_launcher_foreground*.xml"):
