@@ -1,5 +1,5 @@
 (function () {
-var STORE_KEY = "sg_gdjs_vars_v6";
+var STORE_KEY = "sg_gdjs_vars_v8";
 function saveDisk(str) {
 try { localStorage.setItem(STORE_KEY, str); } catch (e) {}
 try {
@@ -18,11 +18,18 @@ if (n) return n;
 try { return localStorage.getItem(STORE_KEY); } catch (e) {}
 return null;
 }
+function getRawItems(container) {
+if (!container) return null;
+if (container._items) return container._items;
+if (container.items) return container.items;
+if (container._variables && container._variables._items) return container._variables._items;
+if (container._variables && container._variables.items) return container._variables.items;
+return null;
+}
 function readAllVars(container) {
 var out = {};
 try {
-if (!container || typeof container.get !== "function") return out;
-var rawObj = container._variables && (container._variables._items || container._variables.items);
+var rawObj = getRawItems(container);
 if (!rawObj) return out;
 if (typeof rawObj.forEach === "function") {
 rawObj.forEach(function (v, k) {
@@ -32,7 +39,7 @@ out[k] = v.getType && v.getType() === "string" ? { t: "s", v: v.getAsString() } 
 });
 } else {
 Object.keys(rawObj).forEach(function (k) {
-var v = container.get(k);
+var v = rawObj[k] || (container.get && container.get(k));
 if (v && typeof v.getAsNumber === "function") {
 out[k] = v.getType && v.getType() === "string" ? { t: "s", v: v.getAsString() } : { t: "n", v: v.getAsNumber() };
 }
@@ -43,10 +50,10 @@ return out;
 }
 function writeAllVars(container, saved) {
 try {
-if (!saved || !container || typeof container.has !== "function" || typeof container.get !== "function") return;
+if (!saved || !container) return;
+var rawObj = getRawItems(container);
 Object.keys(saved).forEach(function (k) {
-if (!container.has(k)) return;
-var v = container.get(k);
+var v = (rawObj && typeof rawObj.get === "function") ? rawObj.get(k) : (rawObj ? rawObj[k] : (container.get ? container.get(k) : null));
 var entry = saved[k];
 if (!v || !entry) return;
 if (entry.t === "s" && entry.v && typeof v.setString === "function") {
@@ -90,4 +97,4 @@ setInterval(tick, 350);
 document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") { phase = 99; tick(); } });
 window.addEventListener("pagehide", function () { phase = 99; tick(); });
 document.addEventListener("pause", function () { phase = 99; tick(); }, false);
-
+})();
