@@ -281,7 +281,7 @@ jobs:
           mtxt = re.sub(r'android:screenOrientation="[^"]+"', 'android:screenOrientation="landscape"', mtxt)
           if 'android:screenOrientation=' not in mtxt:
               mtxt = mtxt.replace('<activity ', '<activity android:screenOrientation="landscape" ', 1)
-          manifest.write_text(mtxt, encoding="utf-8"); manifest.write_text(mtxt.replace("snowglobe.play", "snowglobe.rustore"), encoding="utf-8"); Path("platforms/android/app/build.gradle").write_text(Path("platforms/android/app/build.gradle").read_text(encoding="utf-8") + "\nandroid { defaultConfig { minSdkVersion 24 } }\n", encoding="utf-8")
+          manifest.write_text(mtxt, encoding="utf-8"); manifest.write_text(mtxt.replace("snowglobe.play", "snowglobe.rustore"), encoding="utf-8"); 
 
           cdv_gradle = Path("platforms/android/cdv-gradle-config.json")
           if cdv_gradle.exists():
