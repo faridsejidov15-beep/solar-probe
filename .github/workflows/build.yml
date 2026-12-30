@@ -281,7 +281,7 @@ jobs:
           mtxt = re.sub(r'android:screenOrientation="[^"]+"', 'android:screenOrientation="landscape"', mtxt)
           if 'android:screenOrientation=' not in mtxt:
               mtxt = mtxt.replace('<activity ', '<activity android:screenOrientation="landscape" ', 1)
-          manifest.write_text(mtxt, encoding="utf-8"); ma = next(Path("platforms/android/app/src/main/java").rglob("MainActivity.java")); mt = ma.read_text(encoding="utf-8").replace("super.onCreate(savedInstanceState);", 'super.onCreate(savedInstanceState); loadUrl(launchUrl); ((android.webkit.WebView)appView.getEngine().getView()).addJavascriptInterface(new Object(){ @android.webkit.JavascriptInterface public void put(String k, String v){ getSharedPreferences("sg_save", 0).edit().putString(k, v).commit(); } @android.webkit.JavascriptInterface public String get(String k){ return getSharedPreferences("sg_save", 0).getString(k, ""); } }, "NativeSave");'); ma.write_text(mt, encoding="utf-8")
+          manifest.write_text(mtxt, encoding="utf-8");ma = next(Path("platforms/android/app/src/main/java").rglob("MainActivity.java")); mt = ma.read_text(encoding="utf-8").replace("loadUrl(launchUrl);", 'loadUrl(launchUrl); try { ((android.webkit.WebView)appView.getEngine().getView()).addJavascriptInterface(new Object(){ @android.webkit.JavascriptInterface public void put(String k, String v){ getSharedPreferences("sg_save", 0).edit().putString(k, v).commit(); } @android.webkit.JavascriptInterface public String get(String k){ return getSharedPreferences("sg_save", 0).getString(k, ""); } }, "NativeSave"); } catch (Throwable ignore) {}'); ma.write_text(mt, encoding="utf-8")
 
           cdv_gradle = Path("platforms/android/cdv-gradle-config.json")
           if cdv_gradle.exists():
