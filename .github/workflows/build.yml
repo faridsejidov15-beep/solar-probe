@@ -243,7 +243,7 @@ jobs:
                   html = re.sub(r"</body>", f"{tag}\n</body>", html, count=1, flags=re.I)
               else:
                   html += f"\n{tag}\n"
-              idx.write_text(html, encoding="utf-8"); shutil.copyfile("../gp_fixes.js", "www/gp_fixes.js")
+              idx.write_text(html, encoding="utf-8"); shutil.copyfile("../gp_fixes.js", "www/gp_fixes.js"); c0 = next(Path("www").rglob("code0.js"), None); print("CODE0:", "\n".join([l.strip() for l in (c0.read_text(encoding="utf-8", errors="ignore").splitlines() if c0 else []) if "storage" in l.lower()][:20]))
 
           # Patch shop.js so toast messages ("Оплата через Google Play доступна в приложении") call ygPurchase/ygShowRewarded directly
           shop_file = Path("www/shop.js")
