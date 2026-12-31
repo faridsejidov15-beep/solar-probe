@@ -1,46 +1,54 @@
 (function () {
-var SNAP_KEY = "sg_ls_snapshot_v1";
-function restoreFromNative() {
+var NATIVE_KEY = "sg_savestate_v1";
+var restoredOnce = false;
+function saveToNative(payload) {
 try {
-if (!window.NativeSave || typeof window.NativeSave.get !== "function") return;
-var raw = window.NativeSave.get(SNAP_KEY);
-if (!raw) return;
-var obj = JSON.parse(raw);
-if (!obj || typeof obj !== "object") return;
-Object.keys(obj).forEach(function (k) {
-try { localStorage.setItem(k, obj[k]); } catch (e) {}
+if (window.NativeSave && typeof window.NativeSave.put === "function" && payload) {
+window.NativeSave.put(NATIVE_KEY, payload);
+}
+} catch (e) {}
+}
+function loadFromNative() {
+try {
+if (window.NativeSave && typeof window.NativeSave.get === "function") {
+return window.NativeSave.get(NATIVE_KEY) || "";
+}
+} catch (e) {}
+return "";
+}
+function hookSaveState() {
+if (!window.gdjs || !gdjs.saveState || gdjs.saveState.__hooked) return;
+gdjs.saveState.__hooked = true;
+var origCreate = gdjs.saveState.createGameSaveStateInStorage;
+var origRestore = gdjs.saveState.restoreGameSaveStateFromStorage;
+if (typeof origCreate === "function") {
+gdjs.saveState.createGameSaveStateInStorage = function (runtimeScene, saveName, profile) {
+try {
+if (!restoredOnce && runtimeScene) {
+restoredOnce = true;
+var savedJson = loadFromNative();
+if (savedJson && typeof runtimeScene.restoreFromNetworkSyncData === "function") {
+runtimeScene.restoreFromNetworkSyncData(JSON.parse(savedJson));
+return;
+}
+if (typeof origRestore === "function") {
+origRestore.call(gdjs.saveState, runtimeScene, saveName || "SaveEvo3", profile || "default");
+return;
+}
+}
+if (runtimeScene && typeof runtimeScene.getNetworkSyncData === "function") {
+var syncData = runtimeScene.getNetworkSyncData({
+syncSceneVariables: true,
+syncGlobalVariables: true,
+syncObjectTimers: false,
+syncTweens: false
 });
-} catch (e) {}
-}
-function backupToNative() {
-try {
-if (!window.NativeSave || typeof window.NativeSave.put !== "function") return;
-var obj = {};
-var count = 0;
-for (var i = 0; i < localStorage.length; i++) {
-var k = localStorage.key(i);
-if (k && k !== SNAP_KEY) {
-obj[k] = localStorage.getItem(k);
-count++;
-}
-}
-if (count > 0) {
-window.NativeSave.put(SNAP_KEY, JSON.stringify(obj));
+if (syncData) saveToNative(JSON.stringify(syncData));
 }
 } catch (e) {}
-}
-restoreFromNative();
-try {
-var origSetItem = Storage.prototype.setItem;
-Storage.prototype.setItem = function (k, v) {
-origSetItem.call(this, k, v);
-if (this === window.localStorage && k !== SNAP_KEY) {
-backupToNative();
-}
+return origCreate.apply(this, arguments);
 };
-} catch (e) {}
-setInterval(backupToNative, 1000);
-document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") backupToNative(); });
-window.addEventListener("pagehide", backupToNative);
-document.addEventListener("pause", backupToNative, false);
+}
+}
+setInterval(hookSaveState, 150);
 })();
