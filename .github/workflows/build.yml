@@ -31,11 +31,11 @@ jobs:
         run: |
           pip install pillow --quiet
           npm install -g cordova@latest
-          rm -rf build_app
+          rm -rf build_app tmp_www
           cordova create build_app com.seyidovgames.snowglobe.play "Snow Globe Evolution"
           rm -rf build_app/www/*
           python3 - <<'PY'
-          import urllib.request, zipfile, re, json
+          import urllib.request, zipfile, re, json, shutil
           from pathlib import Path
           from PIL import Image
 
@@ -44,7 +44,18 @@ jobs:
           zip_url = "https://" + f"github.com/{owner}/{repo}/releases/download/v1.0.5/www.zip"
           urllib.request.urlretrieve(zip_url, "www_release.zip")
           with zipfile.ZipFile("www_release.zip", "r") as zf:
-              zf.extractall("build_app/www")
+              zf.extractall("tmp_www")
+
+          idx_candidates = list(Path("tmp_www").rglob("index.html"))
+          if not idx_candidates:
+              raise FileNotFoundError("index.html not found anywhere inside www.zip")
+          game_root = idx_candidates[0].parent
+          for item in game_root.iterdir():
+              dest = Path("build_app/www") / item.name
+              if item.is_dir():
+                  shutil.copytree(item, dest, dirs_exist_ok=True)
+              else:
+                  shutil.copy2(item, dest)
 
           Path("build_app/res/icon/android").mkdir(parents=True, exist_ok=True)
           icon_candidates = [p for p in Path(".").iterdir() if p.suffix.lower() in (".png", ".jpg", ".jpeg")]
