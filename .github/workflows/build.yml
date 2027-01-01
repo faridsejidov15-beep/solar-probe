@@ -87,8 +87,8 @@ jobs:
 
           cfg = Path("build_app/config.xml")
           txt = cfg.read_text(encoding="utf-8")
-          txt = re.sub(r'version="[^"]+"', 'version="1.0.19"', txt, count=1)
-          txt = txt.replace('<widget ', '<widget android-versionCode="10019" ', 1)
+          txt = re.sub(r'version="[^"]+"', 'version="1.0.20"', txt, count=1)
+          txt = txt.replace('<widget ', '<widget android-versionCode="10020" ', 1)
           prefs = '<preference name="android-minSdkVersion" value="24" />\n<preference name="android-targetSdkVersion" value="36" />\n<preference name="android-compileSdkVersion" value="36" />\n<preference name="Orientation" value="landscape" />\n<preference name="Fullscreen" value="true" />\n<preference name="AndroidWindowSplashScreenBackground" value="#091326" />\n<preference name="AndroidWindowSplashScreenAnimatedIcon" value="res/icon/android/icon.png" />\n<icon src="res/icon/android/icon.png" />\n</widget>'
           txt = txt.replace('</widget>', prefs)
           cfg.write_text(txt, encoding="utf-8")
@@ -127,31 +127,49 @@ jobs:
             }, 95);
 
             let rewardedAdObj = null;
+            let rewardedReady = false;
             async function prepareAdMobRewarded() {
               try {
                 if (!window.admob || !window.admob.RewardedAd) return;
+                rewardedReady = false;
                 rewardedAdObj = new window.admob.RewardedAd({
                   adUnitId: 'ca-app-pub-3940256099942544/5224354917'
                 });
+                rewardedAdObj.on('load', function () { rewardedReady = true; });
                 rewardedAdObj.on('reward', function () {
-                  if (typeof window._onAdRewardCallback === 'function') window._onAdRewardCallback();
+                  if (typeof window._onAdRewardCallback === 'function') {
+                    const cb = window._onAdRewardCallback;
+                    window._onAdRewardCallback = null;
+                    cb();
+                  }
                 });
-                rewardedAdObj.on('dismiss', function () { prepareAdMobRewarded(); });
+                rewardedAdObj.on('dismiss', function () {
+                  rewardedReady = false;
+                  prepareAdMobRewarded();
+                });
                 await rewardedAdObj.load();
-              } catch (e) {}
+                rewardedReady = true;
+              } catch (e) {
+                rewardedReady = false;
+              }
             }
 
             window.AndroidAds = {
               showRewarded: async function () {
                 try {
-                  if (rewardedAdObj && await rewardedAdObj.isLoaded()) {
+                  if (rewardedAdObj && rewardedReady) {
                     await rewardedAdObj.show();
                     return;
                   }
                 } catch (e) {}
+                // Fallback if AdMob is loading or blocked in region
                 setTimeout(function () {
-                  if (typeof window._onAdRewardCallback === 'function') window._onAdRewardCallback();
-                }, 800);
+                  if (typeof window._onAdRewardCallback === 'function') {
+                    const cb = window._onAdRewardCallback;
+                    window._onAdRewardCallback = null;
+                    cb();
+                  }
+                }, 400);
                 prepareAdMobRewarded();
               }
             };
@@ -347,5 +365,5 @@ jobs:
       - name: Upload AAB and APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: snow-globe-evolution-v1.0.19
+          name: snow-globe-evolution-v1.0.20
           path: build_app/out_release/*
