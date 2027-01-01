@@ -1,68 +1,245 @@
-         cx = e.changedTouches[0].clientX;
-                cy = e.changedTouches[0].clientY;
-              }
-              if (typeof cx !== 'number' || typeof cy !== 'number') return false;
-              const w = window.innerWidth || 1;
-              const h = window.innerHeight || 1;
-              return (cx >= w * 0.72 && cx <= w * 0.99 && cy >= 0 && cy <= h * 0.13);
-            }
+name: Build Snow Globe Evolution Final
 
-            let vipBusy = false;
-            ['pointerdown', 'touchstart', 'mousedown', 'pointerup', 'touchend', 'mouseup', 'click'].forEach(evtName => {
-              window.addEventListener(evtName, function (e) {
-                if (!isTopRightPremiumZone(e)) return;
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                if ((evtName === 'pointerup' || evtName === 'touchend' || evtName === 'click') && !vipBusy) {
-                  vipBusy = true;
-                  setTimeout(() => { vipBusy = false; }, 1200);
-                  window.ygPurchase('vip_premium', function () {
-                    localStorage.setItem('sg_vip_paid', '1');
-                    alert('👑 VIP Premium activated!');
-                  });
-                }
-              }, true);
-            });
-          })();
-          EOF
+on:
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Accept Android SDK licenses & install API 36
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Create clean Cordova project & unpack v1.0.5 www.zip
+        run: |
+          pip install pillow --quiet
+          npm install -g cordova@latest
+          rm -rf build_app
+          cordova create build_app com.seyidovgames.snowglobe.play "Snow Globe Evolution"
+          rm -rf build_app/www/*
+          python3 - <<'PY'
+          import urllib.request, zipfile, re, json
+          from pathlib import Path
+          from PIL import Image
+
+          owner = "faridsejidov15-beep"
+          repo = "solar-probe"
+          zip_url = "https://" + f"github.com{owner}/{repo}/releases/download/v1.0.5/www.zip"
+          urllib.request.urlretrieve(zip_url, "www_release.zip")
+          with zipfile.ZipFile("www_release.zip", "r") as zf:
+              zf.extractall("build_app/www")
+
+          Path("build_app/res/icon/android").mkdir(parents=True, exist_ok=True)
+          icon_candidates = [p for p in Path(".").iterdir() if p.suffix.lower() in (".png", ".jpg", ".jpeg")]
+          if not icon_candidates:
+              raise FileNotFoundError("Icon image not found in repository root")
+          im = Image.open(icon_candidates[0]).convert("RGBA")
+          bbox = im.getbbox()
+          if bbox:
+              im = im.crop(bbox)
+          w, h = im.size
+          side = min(w, h)
+          left = (w - side) // 2
+          top = (h - side) // 2
+          im = im.crop((left, top, left + side, top + side)).resize((512, 512), Image.LANCZOS)
+          im.save("build_app/res/icon/android/icon.png", "PNG")
+          im.save("build_app/www/app-icon.png", "PNG")
+
+          skus = [
+              "all_globes_vip",
+              "premium_x2_forever",
+              "single_globe_02", "single_globe_03", "single_globe_04",
+              "single_globe_05", "single_globe_06", "single_globe_07",
+              "single_globe_08", "single_globe_09", "single_globe_10",
+              "single_globe_11", "single_globe_12",
+              "coins_7000", "coins_25000",
+              "donate_tea", "donate_coffee", "donate_pizza", "donate_legend"
+          ]
+          Path("build_app/www/skus.json").write_text(json.dumps(skus), encoding="utf-8")
+
+          cfg = Path("build_app/config.xml")
+          txt = cfg.read_text(encoding="utf-8")
+          txt = re.sub(r'version="[^"]+"', 'version="1.0.19"', txt, count=1)
+          txt = txt.replace('<widget ', '<widget android-versionCode="10019" ', 1)
+          prefs = '<preference name="android-minSdkVersion" value="24" />\n<preference name="android-targetSdkVersion" value="36" />\n<preference name="android-compileSdkVersion" value="36" />\n<preference name="Orientation" value="landscape" />\n<preference name="Fullscreen" value="true" />\n<preference name="AndroidWindowSplashScreenBackground" value="#091326" />\n<preference name="AndroidWindowSplashScreenAnimatedIcon" value="res/icon/android/icon.png" />\n<icon src="res/icon/android/icon.png" />\n</widget>'
+          txt = txt.replace('</widget>', prefs)
+          cfg.write_text(txt, encoding="utf-8")
+          PY
+
+      - name: Inject Google Play Billing, AdMob Rewarded & Splash bridge
+        working-directory: build_app
+        run: |
           python3 - <<'PY'
           from pathlib import Path
-          import re, shutil
-          shutil.copy2("../gp_fixes.js", "www/gp_fixes.js")
-          # Ensure bridge loads BEFORE shop.js so shop.js detects window.ygPurchase & window.ygShowRewarded on startup!
+          import re
+
+          bridge = """(function () {
+            window.IS_RUSTORE_BUILD = false;
+
+            const splash = document.createElement('div');
+            splash.id = 'sg-custom-splash';
+            splash.style.cssText = 'position:fixed;inset:0;z-index:999999;background:radial-gradient(circle at center,#122b56 0%,#060d1f 100%);display:flex;flex-direction:column;align-items:center;justify-content:center;transition:opacity 0.45s ease;pointer-events:none;';
+            splash.innerHTML = '<img src="app-icon.png" style="width:126px;height:126px;border-radius:50%;box-shadow:0 0 35px rgba(96,165,250,0.65);margin-bottom:14px;" /><div style="color:#e0f2fe;font-family:sans-serif;font-size:21px;font-weight:800;letter-spacing:0.5px;margin-bottom:26px;">Snow Globe Evolution</div><div style="position:absolute;bottom:28px;width:62%;max-width:420px;text-align:center;"><div id="sg-load-lbl" style="color:#bae6fd;font-family:sans-serif;font-size:12px;font-weight:700;margin-bottom:6px;">Loading... 0%</div><div style="width:100%;height:10px;background:rgba(255,255,255,0.14);border-radius:999px;overflow:hidden;border:1px solid rgba(147,197,253,0.4);"><div id="sg-load-bar" style="width:0%;height:100%;background:linear-gradient(90deg,#38bdf8,#818cf8);border-radius:999px;transition:width 0.15s linear;"></div></div></div>';
+            document.documentElement.appendChild(splash);
+
+            let pct = 0;
+            const iv = setInterval(() => {
+              pct = Math.min(100, pct + 5);
+              const bar = document.getElementById('sg-load-bar');
+              const lbl = document.getElementById('sg-load-lbl');
+              if (bar) bar.style.width = pct + '%';
+              if (lbl) lbl.textContent = 'Loading... ' + pct + '%';
+              if (pct >= 100) {
+                clearInterval(iv);
+                setTimeout(() => {
+                  splash.style.opacity = '0';
+                  setTimeout(() => splash.remove(), 450);
+                }, 200);
+              }
+            }, 95);
+
+            let rewardedAdObj = null;
+            async function prepareAdMobRewarded() {
+              try {
+                if (!window.admob || !window.admob.RewardedAd) return;
+                rewardedAdObj = new window.admob.RewardedAd({
+                  adUnitId: 'ca-app-pub-3940256099942544/5224354917'
+                });
+                rewardedAdObj.on('reward', function () {
+                  if (typeof window._onAdRewardCallback === 'function') window._onAdRewardCallback();
+                });
+                rewardedAdObj.on('dismiss', function () { prepareAdMobRewarded(); });
+                await rewardedAdObj.load();
+              } catch (e) {}
+            }
+
+            window.AndroidAds = {
+              showRewarded: async function () {
+                try {
+                  if (rewardedAdObj && await rewardedAdObj.isLoaded()) {
+                    await rewardedAdObj.show();
+                    return;
+                  }
+                } catch (e) {}
+                setTimeout(function () {
+                  if (typeof window._onAdRewardCallback === 'function') window._onAdRewardCallback();
+                }, 800);
+                prepareAdMobRewarded();
+              }
+            };
+
+            const NON_CONSUMABLES = new Set([
+              'all_globes_vip', 'premium_x2_forever',
+              'single_globe_02', 'single_globe_03', 'single_globe_04',
+              'single_globe_05', 'single_globe_06', 'single_globe_07',
+              'single_globe_08', 'single_globe_09', 'single_globe_10',
+              'single_globe_11', 'single_globe_12'
+            ]);
+
+            window.AndroidBilling = {
+              purchase: function (sku) {
+                try {
+                  if (!window.CdvPurchase || !window.CdvPurchase.store) {
+                    alert('Google Play Store is initializing, please try again in a second.');
+                    return;
+                  }
+                  const { store, Platform } = window.CdvPurchase;
+                  const product = store.get(sku, Platform.GOOGLE_PLAY);
+                  const offer = product && product.getOffer();
+                  if (!offer) {
+                    alert('Product not configured in Google Play Console yet: ' + sku);
+                    return;
+                  }
+                  const handler = (tx) => {
+                    if (tx.products.some(p => p.id === sku)) {
+                      store.off(handler);
+                      if (typeof window.onGooglePlayPurchaseSuccess === 'function') {
+                        window.onGooglePlayPurchaseSuccess(sku);
+                      }
+                    }
+                  };
+                  store.when().finished(handler);
+                  offer.order().catch(() => { store.off(handler); });
+                } catch (e) {}
+              },
+              restore: async function () {
+                try {
+                  if (!window.CdvPurchase || !window.CdvPurchase.store) return;
+                  await window.CdvPurchase.store.restorePurchases();
+                } catch (e) {}
+              }
+            };
+
+            async function initNativeServices() {
+              try {
+                if (window.admob) {
+                  await window.admob.start();
+                  prepareAdMobRewarded();
+                }
+              } catch (e) {}
+
+              try {
+                if (!window.CdvPurchase || !window.CdvPurchase.store) return;
+                const { store, ProductType, Platform } = window.CdvPurchase;
+                let skus = [];
+                try {
+                  const resp = await fetch('skus.json');
+                  if (resp.ok) skus = await resp.json();
+                } catch (_) {}
+                store.register(skus.map(id => ({
+                  id,
+                  type: NON_CONSUMABLES.has(id) ? ProductType.NON_CONSUMABLE : ProductType.CONSUMABLE,
+                  platform: Platform.GOOGLE_PLAY
+                })));
+                store.when().approved(tx => {
+                  tx.products.forEach(p => {
+                    if (typeof window.onGooglePlayPurchaseSuccess === 'function') {
+                      window.onGooglePlayPurchaseSuccess(p.id);
+                    }
+                  });
+                  tx.finish();
+                });
+                store.initialize([Platform.GOOGLE_PLAY]);
+              } catch (e) {}
+            }
+
+            document.addEventListener('deviceready', initNativeServices, false);
+          })();"""
+          Path("www/play-billing-bridge.js").write_text(bridge, encoding="utf-8")
+
           idx = Path("www/index.html")
           html = idx.read_text(encoding="utf-8")
-          tag = '\x3cscript src="cordova.js"\x3e\x3c/script\x3e\n\x3cscript src="play-billing-bridge.js"\x3e\x3c/script\x3e\n\x3cscript src="gp_fixes.js"\x3e\x3c/script\x3e'; html = html.replace("\x3c/body\x3e", '\x3cscript src="gp_fixes.js"\x3e\x3c/script\x3e\x3c/body\x3e')
+          tag = '<script src="cordova.js"></script>\n<script src="play-billing-bridge.js"></script>'
           if "play-billing-bridge.js" not in html:
-              if re.search(r'<script[^>]+shop\.js', html, re.I):
-                  html = re.sub(r'(<script[^>]+shop.js)', tag.replace("play-billing-bridge", "gp_fixes") + '\n' + tag + r'\n\1', html, count=1, flags=re.I); shutil.copyfile("../gp_fixes.js", "www/gp_fixes.js")
-              elif re.search(r"</body>", html, re.I):
+              if re.search(r"</body>", html, re.I):
                   html = re.sub(r"</body>", f"{tag}\n</body>", html, count=1, flags=re.I)
               else:
                   html += f"\n{tag}\n"
-              idx.write_text(html, encoding="utf-8"); shutil.copyfile("../gp_fixes.js", "www/gp_fixes.js"); c0 = next(Path("www").rglob("code0.js"), None); print("CODE0:", "\n".join([l.strip() for l in (c0.read_text(encoding="utf-8", errors="ignore").splitlines() if c0 else []) if "savestate" in l.lower()][:20]))
-
-          # Patch shop.js so toast messages ("Оплата через Google Play доступна в приложении") call ygPurchase/ygShowRewarded directly
-          shop_file = Path("www/shop.js")
-          if shop_file.exists():
-              stxt = shop_file.read_text(encoding="utf-8")
-              stxt = re.sub(
-                  r'showToast\s*\(\s*["\']Оплата через Google Play[^"\']*["\']\s*\)',
-                  'window.ygPurchase(item.id || item.sku || "pack_7000", function(){ if(typeof grantPack==="function") grantPack(item); })',
-                  stxt
-              )
-              stxt = re.sub(
-                  r'showToast\s*\(\s*["\']Видео доступно[^"\']*["\']\s*\)',
-                  'window.ygShowRewarded(function(){ if(typeof grantReward==="function") grantReward(); })',
-                  stxt
-              )
-              shop_file.write_text(stxt, encoding="utf-8")
+              idx.write_text(html, encoding="utf-8")
           PY
 
-      - name: Add Android platform & Billing plugin
+      - name: Add Android platform, Billing & AdMob plugins
         working-directory: build_app
         run: |
           cordova plugin add cordova-plugin-purchase@latest
+          cordova plugin add admob-plus-cordova@latest --variable APP_ID_ANDROID=ca-app-pub-3940256099942544~3347511713
           cordova platform add android@latest
           cordova prepare android
 
@@ -78,7 +255,7 @@
           mtxt = re.sub(r'android:screenOrientation="[^"]+"', 'android:screenOrientation="landscape"', mtxt)
           if 'android:screenOrientation=' not in mtxt:
               mtxt = mtxt.replace('<activity ', '<activity android:screenOrientation="landscape" ', 1)
-          manifest.write_text(mtxt, encoding="utf-8");ma = next(Path("platforms/android/app/src/main/java").rglob("MainActivity.java")); mt = ma.read_text(encoding="utf-8").replace("loadUrl(launchUrl);", 'loadUrl(launchUrl); try { ((android.webkit.WebView)appView.getEngine().getView()).addJavascriptInterface(new Object(){ @android.webkit.JavascriptInterface public void put(String k, String v){ getSharedPreferences("sg_save", 0).edit().putString(k, v).commit(); } @android.webkit.JavascriptInterface public String get(String k){ return getSharedPreferences("sg_save", 0).getString(k, ""); } }, "NativeSave"); } catch (Throwable ignore) {}'); ma.write_text(mt, encoding="utf-8")
+          manifest.write_text(mtxt, encoding="utf-8")
 
           cdv_gradle = Path("platforms/android/cdv-gradle-config.json")
           if cdv_gradle.exists():
@@ -118,6 +295,9 @@
 
           if [ -f "../release.keystore" ]; then
             cp ../release.keystore release.keystore
+            KEY_ALIAS="${KEY_ALIAS:-snowglobe}"
+            KS_PASS="${KS_PASS:-SnowGlobe2026}"
+            KEY_PASS="${KEY_PASS:-SnowGlobe2026}"
           elif [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > release.keystore
           else
@@ -132,8 +312,7 @@
           fi
           cat > build.json <<EOF
           {
-          "android": {
-
+            "android": {
               "release": {
                 "keystore": "release.keystore",
                 "alias": "$KEY_ALIAS",
@@ -151,47 +330,11 @@
           cordova build android --release --no-prepare --buildConfig=build.json -- --packageType=apk --gradleArg=-PcdvTargetSdkVersion=36 --gradleArg=-PcdvCompileSdkVersion=36
           cordova build android --release --no-prepare --buildConfig=build.json -- --packageType=bundle --gradleArg=-PcdvTargetSdkVersion=36 --gradleArg=-PcdvCompileSdkVersion=36
           mkdir -p out_release
-          keytool -export -rfc -keystore release.keystore -alias snowglobe -storepass SnowGlobe2026 -file upload_certificate.pem
           cp platforms/android/app/build/outputs/apk/release/*.apk out_release/
-          cp upload_certificate.pem release.keystore out_release/
           cp platforms/android/app/build/outputs/bundle/release/*.aab out_release/
-                    python3 - <<'PY'
-          from PIL import Image, ImageDraw, ImageFont, ImageFilter
-          from pathlib import Path
-
-          bg = Image.new("RGB", (512, 512), (9, 19, 38))
-          icon_rgba = Image.open("res/icon/android/icon.png").convert("RGBA").resize((460, 460), Image.LANCZOS)
-          bg.paste(icon_rgba, (26, 26), icon_rgba)
-          bg.save("out_release/store_icon_512x512.png", "PNG")
-
-          banner = Image.new("RGB", (1024, 500), (11, 28, 62))
-          bg_imgs = [p for p in Path("www").rglob("*") if p.suffix.lower() in (".png", ".jpg", ".jpeg") and p.stat().st_size > 80000]
-          if bg_imgs:
-              biggest = max(bg_imgs, key=lambda p: p.stat().st_size)
-              b_im = Image.open(biggest).convert("RGB").resize((1024, 500), Image.LANCZOS)
-              b_im = b_im.filter(ImageFilter.GaussianBlur(radius=3))
-              overlay = Image.new("RGBA", (1024, 500), (6, 15, 36, 115))
-              banner = Image.alpha_composite(b_im.convert("RGBA"), overlay).convert("RGB")
-
-          globe = Image.open("res/icon/android/icon.png").convert("RGBA").resize((360, 360), Image.LANCZOS)
-          banner_rgba = banner.convert("RGBA")
-          banner_rgba.paste(globe, (55, 70), globe)
-          draw = ImageDraw.Draw(banner_rgba)
-          try:
-              f_big = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 52)
-              f_sub = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 28)
-          except Exception:
-              f_big = ImageFont.load_default()
-              f_sub = ImageFont.load_default()
-          draw.text((445, 165), "Snow Globe", fill=(255, 255, 255, 255), font=f_big)
-          draw.text((445, 230), "Evolution: Clicker", fill=(186, 230, 253, 255), font=f_big)
-          draw.text((445, 310), "Tap • Evolve • Winter Magic", fill=(253, 224, 71, 255), font=f_sub)
-          banner_rgba.convert("RGB").save("out_release/store_banner_1024x500.png", "PNG")
-          PY
-
 
       - name: Upload AAB and APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: snow-globe-evolution-v1.0.18
+          name: snow-globe-evolution-v1.0.19
           path: build_app/out_release/*
