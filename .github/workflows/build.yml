@@ -41,7 +41,7 @@ jobs:
 
           owner = "faridsejidov15-beep"
           repo = "solar-probe"
-          zip_url = "https://" + f"github.com{owner}/{repo}/releases/download/v1.0.5/www.zip"
+          zip_url = "https://" + f"github.com/{owner}/{repo}/releases/download/v1.0.5/www.zip"
           urllib.request.urlretrieve(zip_url, "www_release.zip")
           with zipfile.ZipFile("www_release.zip", "r") as zf:
               zf.extractall("build_app/www")
